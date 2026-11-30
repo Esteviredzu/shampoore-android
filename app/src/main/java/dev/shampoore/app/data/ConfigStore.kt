@@ -137,7 +137,9 @@ class ConfigStore(private val context: Context) {
             if (hashIdx >= 0 && hashIdx < trimmed.length - 1) {
                 val raw = trimmed.substring(hashIdx + 1)
                 return try {
-                    URLDecoder.decode(raw, "UTF-8").takeIf { it.isNotEmpty() }
+                    
+                    URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8")
+                        .takeIf { it.isNotEmpty() }
                 } catch (_: Exception) {
                     raw.takeIf { it.isNotEmpty() }
                 }

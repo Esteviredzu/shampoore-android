@@ -23,6 +23,7 @@ internal class SubscriptionRepository(
     private val downloader: (String) -> SubscriptionDownloadResult = { url ->
         SubscriptionDownloader.download(url)
     },
+    private val linkProvider: SubscriptionLinkProvider = NativeSubscriptionLinkProvider,
     private val now: () -> Long = System::currentTimeMillis
 ) {
     constructor(context: Context) : this(
@@ -68,7 +69,11 @@ internal class SubscriptionRepository(
                 updatedAt = now(),
                 lastError = null
             )
-            val parsed = SubscriptionPayloadParser.parse(download.body.orEmpty(), subscription.id)
+            val parsed = SubscriptionPayloadParser.parse(
+                download.body.orEmpty(),
+                subscription.id,
+                linkProvider
+            )
             if (!parsed.success) {
                 return@withContext SubscriptionActionResult(error = parsed.error)
             }
@@ -84,7 +89,7 @@ internal class SubscriptionRepository(
     suspend fun importOfflineBundle(raw: String): SubscriptionActionResult =
         withContext(Dispatchers.IO) {
             val id = UUID.randomUUID().toString()
-            val parsed = SubscriptionPayloadParser.parseOfflineBundle(raw, id)
+            val parsed = SubscriptionPayloadParser.parseOfflineBundle(raw, id, linkProvider)
             if (!parsed.success) {
                 return@withContext SubscriptionActionResult(
                     error = parsed.error ?: "Invalid offline bundle"
@@ -179,7 +184,11 @@ internal class SubscriptionRepository(
             return SubscriptionActionResult(subscription = current.subscription, error = message)
         }
 
-        val parsed = SubscriptionPayloadParser.parse(download.body.orEmpty(), id)
+        val parsed = SubscriptionPayloadParser.parse(
+            download.body.orEmpty(),
+            id,
+            linkProvider
+        )
         if (!parsed.success) {
             val message = parsed.error ?: "Invalid subscription response"
             _subscriptions.value = store.markError(id, message)

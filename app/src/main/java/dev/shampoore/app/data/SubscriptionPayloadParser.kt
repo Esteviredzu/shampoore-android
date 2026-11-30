@@ -30,67 +30,63 @@ internal data class OfflineBundleResult(
 
 internal object SubscriptionPayloadParser {
 
-    fun parse(raw: String, subscriptionId: String): SubscriptionPayloadResult {
+    fun parse(
+        raw: String,
+        subscriptionId: String,
+        linkProvider: SubscriptionLinkProvider
+    ): SubscriptionPayloadResult {
         val trimmed = raw.removePrefix("\uFEFF").trim()
         if (trimmed.isEmpty()) {
             return SubscriptionPayloadResult(error = "The subscription response is empty")
         }
-        val root = parseJson(trimmed)
-            ?: return SubscriptionPayloadResult(error = "Invalid JSON in the subscription response")
-        val array = root as? JsonValue.Arr
-            ?: return SubscriptionPayloadResult(error = "The subscription response is not a JSON array of configs")
-
-        val routes = buildList {
-            array.values.forEachIndexed { index, element ->
-                val obj = element as? JsonValue.Obj ?: return@forEachIndexed
-                add(routeFromObject(obj, index, subscriptionId, trimmed))
-            }
-        }
-        if (routes.isEmpty()) {
+        val links = try {
+            linkProvider.links(trimmed)
+        } catch (e: Exception) {
+            return SubscriptionPayloadResult(
+                error = e.message?.takeIf { it.isNotBlank() } ?: "Invalid subscription response"
+            )
+        }.map { it.trim() }
+            .filter { it.startsWith(SHAMPOORE_LINK_PREFIX) }
+        if (links.isEmpty()) {
             return SubscriptionPayloadResult(error = "The subscription contains no configurations")
         }
-        return SubscriptionPayloadResult(routes = routes)
+        return SubscriptionPayloadResult(routes = routesFromLinks(links, subscriptionId))
     }
 
-    
-
-
-
-
-    fun parseOfflineBundle(raw: String, subscriptionId: String): OfflineBundleResult {
+    fun parseOfflineBundle(
+        raw: String,
+        subscriptionId: String,
+        linkProvider: SubscriptionLinkProvider
+    ): OfflineBundleResult {
         val trimmed = raw.removePrefix("\uFEFF").trim()
         if (trimmed.isEmpty()) {
             return OfflineBundleResult(error = "The bundle is empty")
         }
-        if (trimmed.startsWith("{")) {
-            val root = parseJson(trimmed)
-                ?: return OfflineBundleResult(error = "Invalid JSON in the bundle")
-            val obj = root as? JsonValue.Obj
-                ?: return OfflineBundleResult(error = "The bundle is not a JSON object")
-            val name = obj.string("name")?.trim()?.takeIf { it.isNotEmpty() }
-                ?: DEFAULT_OFFLINE_BUNDLE_NAME
-            val links = obj.array("links")?.values
-                ?.mapNotNull { (it as? JsonValue.Str)?.value?.trim()?.takeIf(String::isNotEmpty) }
-                .orEmpty()
-            if (links.isEmpty()) {
-                return OfflineBundleResult(name = name, error = "The bundle contains no links")
-            }
+        val name = offlineBundleName(trimmed)
+        val links = try {
+            linkProvider.links(trimmed)
+        } catch (e: Exception) {
             return OfflineBundleResult(
                 name = name,
-                routes = routesFromLinks(links, subscriptionId)
+                error = e.message?.takeIf { it.isNotBlank() } ?: "Invalid offline bundle"
             )
-        }
-        val links = trimmed.lineSequence()
-            .map { it.trim() }
+        }.map { it.trim() }
             .filter { it.startsWith(SHAMPOORE_LINK_PREFIX) }
-            .toList()
         if (links.isEmpty()) {
-            return OfflineBundleResult(error = "The bundle contains no shampoore:// links")
+            return OfflineBundleResult(name = name, error = "The bundle contains no shampoore:// links")
         }
         return OfflineBundleResult(
-            name = DEFAULT_OFFLINE_BUNDLE_NAME,
+            name = name,
             routes = routesFromLinks(links, subscriptionId)
         )
+    }
+
+    private fun offlineBundleName(trimmed: String): String {
+        if (!trimmed.startsWith("{")) return DEFAULT_OFFLINE_BUNDLE_NAME
+        val obj = runCatching { parseJson(trimmed) as? JsonValue.Obj }.getOrNull()
+            ?: return DEFAULT_OFFLINE_BUNDLE_NAME
+        return obj.string("name")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: DEFAULT_OFFLINE_BUNDLE_NAME
     }
 
     private fun routesFromLinks(
@@ -104,50 +100,6 @@ internal object SubscriptionPayloadParser {
             source = link
         )
     }
-
-    private fun routeFromObject(
-        obj: JsonValue.Obj,
-        index: Int,
-        subscriptionId: String,
-        text: String
-    ): SubscriptionRoute {
-        val type = obj.string("type")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: obj.string("transport_kind")?.trim()?.takeIf { it.isNotEmpty() }
-        val name = obj.string("name")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: type
-            ?: "Route ${index + 1}"
-        return SubscriptionRoute(
-            subscriptionId = subscriptionId,
-            name = name,
-            summary = summarize(obj, type),
-            source = text.substring(obj.start, obj.end)
-        )
-    }
-
-    private fun summarize(obj: JsonValue.Obj, type: String?): String {
-        val parts = mutableListOf(typeLabel(type))
-        val transport = obj.obj("transport")
-        if (type == "multi") {
-            val strategy = transport?.string("strategy")?.trim()?.takeIf { it.isNotEmpty() }
-            val count = transport?.array("transports")?.values?.size ?: 0
-            if (strategy != null) parts.add(strategy)
-            if (count > 0) {
-                parts.add(if (count == 1) "1 transport" else "$count transports")
-            }
-        } else if (transport != null) {
-            val transportType = transport.string("type")?.trim()?.takeIf { it.isNotEmpty() }
-                ?: transport.string("kind")?.trim()?.takeIf { it.isNotEmpty() }
-            if (transportType != null && !transportType.equals(type, ignoreCase = true)) {
-                parts.add(transportType)
-            }
-        }
-        val encrypted = !obj.string("encryption_password").isNullOrBlank() ||
-            !obj.obj("advanced")?.string("encryption_password").isNullOrBlank()
-        if (encrypted) parts.add("Encrypted")
-        return parts.filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { "Unknown" }
-    }
-
-    private fun typeLabel(type: String?): String = transportLabel(type)
 }
 
 
@@ -163,7 +115,7 @@ internal fun routeNameFromLink(link: String): String? {
     if (!trimmed.startsWith(SHAMPOORE_LINK_PREFIX)) return null
     val fragment = trimmed.substringAfter('#', "")
     if (fragment.isNotEmpty()) {
-        decodeUrlComponent(fragment).takeIf { it.isNotEmpty() }?.let { return it }
+        decodeFragment(fragment).takeIf { it.isNotEmpty() }?.let { return it }
     }
     val params = parseQueryParams(trimmed.substringAfter('?', "").substringBefore('#'))
     params["name"]?.takeIf { it.isNotEmpty() }?.let { return it }
@@ -226,6 +178,11 @@ private fun parseQueryParams(raw: String): Map<String, String> {
     }
     return out
 }
+
+private fun decodeFragment(raw: String): String =
+    
+    
+    decodeUrlComponent(raw.replace("+", "%2B"))
 
 private fun decodeUrlComponent(raw: String): String =
     runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)

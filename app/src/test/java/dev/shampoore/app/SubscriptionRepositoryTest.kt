@@ -1,7 +1,9 @@
 package dev.shampoore.app
 
+import dev.shampoore.app.data.SHAMPOORE_LINK_PREFIX
 import dev.shampoore.app.data.Subscription
 import dev.shampoore.app.data.SubscriptionDownloadResult
+import dev.shampoore.app.data.SubscriptionLinkProvider
 import dev.shampoore.app.data.SubscriptionRecord
 import dev.shampoore.app.data.SubscriptionRepository
 import dev.shampoore.app.data.SubscriptionRoute
@@ -29,6 +31,30 @@ class SubscriptionRepositoryTest {
     private val offlineBundle = "{\"name\":\"Offline group\",\"links\":[" +
         "\"shampoore://yandex?type=yandex&pw=pw#Amsterdam\"," +
         "\"shampoore://silo?type=silo#Berlin\"]}"
+    private val amsterdamLink =
+        "shampoore://?type=yandex&pw=pw&user_id=u1&exit_node_id=n1#Amsterdam"
+    private val berlinLink = "shampoore://?type=silo#Berlin"
+
+    /**
+     * Emulates Mobile.configLinks without loading the native library in JVM tests.
+     */
+    private val linkProvider = SubscriptionLinkProvider { raw ->
+        when {
+            raw.contains("Offline group") -> listOf(
+                "shampoore://?type=yandex&pw=pw#Amsterdam",
+                berlinLink
+            )
+            raw.contains("Berlin") -> listOf(amsterdamLink, "shampoore://?type=yandex#Berlin")
+            raw.contains("Amsterdam") -> listOf(amsterdamLink)
+            raw.contains(SHAMPOORE_LINK_PREFIX) -> raw.lineSequence()
+                .map { it.trim() }
+                .filter { it.startsWith(SHAMPOORE_LINK_PREFIX) }
+                .toList()
+            else -> emptyList()
+        }
+    }
+
+
 
     private class FakeDownloader(var result: SubscriptionDownloadResult) {
         var calls = 0
@@ -66,7 +92,7 @@ class SubscriptionRepositoryTest {
                 serverTitle = "My sub"
             )
         )
-        val repository = SubscriptionRepository(store(), fake::download) { 42L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 42L }
 
         val result = repository.importSubscription(
             " https://example.com/sub/token "
@@ -78,7 +104,9 @@ class SubscriptionRepositoryTest {
         assertEquals("My sub", rec.subscription.name)
         assertEquals("https://example.com/sub/token", rec.subscription.url)
         assertEquals(42L, rec.subscription.updatedAt)
-        assertTrue(rec.routes.single().source.contains("\"token_secret\":\"secret\""))
+        assertTrue(rec.routes.single().source.startsWith(SHAMPOORE_LINK_PREFIX))
+        assertEquals("Amsterdam", rec.routes.single().name)
+        assertTrue(rec.routes.single().summary.contains("Encrypted"))
         // Durable on disk too.
         assertEquals(1, store().list().size)
         assertEquals(1, store().list().single().routes.size)
@@ -89,7 +117,7 @@ class SubscriptionRepositoryTest {
         val fake = FakeDownloader(
             SubscriptionDownloadResult(error = "Subscription is invalid or expired (HTTP 404)")
         )
-        val repository = SubscriptionRepository(store(), fake::download) { 1L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 1L }
 
         val result = repository.importSubscription("https://example.com/sub/token")
 
@@ -101,7 +129,7 @@ class SubscriptionRepositoryTest {
     @Test
     fun importRejectsInvalidUrlWithoutDownloading() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(store(), fake::download) { 1L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 1L }
 
         val result = repository.importSubscription("ftp://example.com/sub/token")
 
@@ -113,7 +141,7 @@ class SubscriptionRepositoryTest {
     @Test
     fun importRejectsInvalidPayload() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = """{"not":"an array"}"""))
-        val repository = SubscriptionRepository(store(), fake::download) { 1L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 1L }
 
         val result = repository.importSubscription("https://example.com/sub/token")
 
@@ -123,7 +151,7 @@ class SubscriptionRepositoryTest {
     @Test
     fun refreshFailureKeepsPreviouslySavedRoutes() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(store(), fake::download) { 100L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 100L }
         val id = repository.importSubscription("https://example.com/sub/token")
             .subscription!!.id
 
@@ -145,7 +173,7 @@ class SubscriptionRepositoryTest {
     fun refreshSuccessReplacesRoutesAndTimestamp() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
         var clock = 100L
-        val repository = SubscriptionRepository(store(), fake::download) { clock }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { clock }
         val id = repository.importSubscription("https://example.com/sub/token")
             .subscription!!.id
 
@@ -166,7 +194,7 @@ class SubscriptionRepositoryTest {
     @Test
     fun refreshWithInvalidPayloadKeepsRoutes() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(store(), fake::download) { 100L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 100L }
         val id = repository.importSubscription("https://example.com/sub/token")
             .subscription!!.id
 
@@ -186,7 +214,7 @@ class SubscriptionRepositoryTest {
         subscriptionStore.add(record("fresh", updatedAt = reference - 60_000L))
         subscriptionStore.add(record("stale", updatedAt = reference - 2L * 60L * 60L * 1000L))
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(subscriptionStore, fake::download) { reference }
+        val repository = SubscriptionRepository(subscriptionStore, fake::download, linkProvider) { reference }
 
         val results = repository.refreshStale(60L * 60L * 1000L)
 
@@ -200,7 +228,7 @@ class SubscriptionRepositoryTest {
         val subscriptionStore = store()
         subscriptionStore.add(record("never", updatedAt = 0L))
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(subscriptionStore, fake::download) { 500L }
+        val repository = SubscriptionRepository(subscriptionStore, fake::download, linkProvider) { 500L }
 
         val results = repository.refreshStale(60L * 60L * 1000L)
 
@@ -212,7 +240,7 @@ class SubscriptionRepositoryTest {
     @Test
     fun duplicateUrlIsRejected() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(store(), fake::download) { 1L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 1L }
         repository.importSubscription("https://example.com/sub/token")
 
         val second = repository.importSubscription("https://example.com/sub/token")
@@ -225,7 +253,7 @@ class SubscriptionRepositoryTest {
     @Test
     fun deleteRemovesSubscriptionAndItsRoutes() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(store(), fake::download) { 1L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 1L }
         val id = repository.importSubscription("https://example.com/sub/token")
             .subscription!!.id
 
@@ -238,7 +266,7 @@ class SubscriptionRepositoryTest {
     @Test
     fun importFallsBackToDomainWhenServerSendsNoTitle() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(store(), fake::download) { 1L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 1L }
 
         val result = repository.importSubscription("https://Example.COM/sub/token")
 
@@ -252,7 +280,7 @@ class SubscriptionRepositoryTest {
     @Test
     fun refreshUsesServerTitleToRenameSubscription() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(store(), fake::download) { 100L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 100L }
         val id = repository.importSubscription("https://example.com/sub/token")
             .subscription!!.id
         assertEquals("example.com", repository.subscriptions.value.single().subscription.name)
@@ -274,7 +302,7 @@ class SubscriptionRepositoryTest {
         val fake = FakeDownloader(
             SubscriptionDownloadResult(body = payload, serverTitle = "Initial title")
         )
-        val repository = SubscriptionRepository(store(), fake::download) { 10L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 10L }
         val id = repository.importSubscription("https://example.com/sub/token")
             .subscription!!.id
         assertEquals("Initial title", repository.subscriptions.value.single().subscription.name)
@@ -289,7 +317,7 @@ class SubscriptionRepositoryTest {
     @Test
     fun importOfflineBundleCreatesLocalGroup() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(store(), fake::download) { 7L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 7L }
 
         val result = repository.importOfflineBundle(offlineBundle)
 
@@ -302,7 +330,7 @@ class SubscriptionRepositoryTest {
         assertTrue(rec.subscription.isOfflineBundle)
         assertEquals(7L, rec.subscription.updatedAt)
         assertEquals(listOf("Amsterdam", "Berlin"), rec.routes.map { it.name })
-        assertTrue(rec.routes[0].source.startsWith("shampoore://yandex"))
+        assertTrue(rec.routes[0].source.startsWith("shampoore://?type=yandex"))
         assertTrue(rec.routes[0].summary.contains("Encrypted"))
         assertTrue(store().list().single().subscription.isOfflineBundle)
     }
@@ -310,7 +338,7 @@ class SubscriptionRepositoryTest {
     @Test
     fun offlineBundleIsNeverRefreshedOverNetwork() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(store(), fake::download) { 1L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 1L }
         val id = repository.importOfflineBundle(offlineBundle).subscription!!.id
         assertEquals(0, fake.calls)
 
@@ -324,7 +352,7 @@ class SubscriptionRepositoryTest {
     @Test
     fun refreshStaleSkipsOfflineBundles() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(store(), fake::download) { 1L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 1L }
         repository.importOfflineBundle(offlineBundle)
 
         val results = repository.refreshStale(0L)
@@ -336,11 +364,52 @@ class SubscriptionRepositoryTest {
     @Test
     fun importOfflineBundleRejectsBundleWithoutLinks() = runBlocking {
         val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
-        val repository = SubscriptionRepository(store(), fake::download) { 1L }
+        val repository = SubscriptionRepository(store(), fake::download, linkProvider) { 1L }
 
         val result = repository.importOfflineBundle("""{"name":"Empty","links":[]}""")
 
         assertNotNull(result.error)
         assertTrue(repository.subscriptions.value.isEmpty())
     }
+    @Test
+    fun importUsesNativeLinksForSubscriptionPayload() = runBlocking {
+        val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
+        var received: String? = null
+        val provider = SubscriptionLinkProvider { raw ->
+            received = raw
+            listOf(amsterdamLink)
+        }
+        val repository = SubscriptionRepository(store(), fake::download, provider) { 1L }
+
+        val result = repository.importSubscription("https://example.com/sub/token")
+
+        assertNull(result.error)
+        assertEquals(payload, received)
+        assertEquals(amsterdamLink, repository.subscriptions.value.single().routes.single().source)
+    }
+
+    @Test
+    fun refreshNativeErrorKeepsPreviouslySavedRoutes() = runBlocking {
+        val fake = FakeDownloader(SubscriptionDownloadResult(body = payload))
+        var fail = false
+        val provider = SubscriptionLinkProvider { _ ->
+            if (fail) throw IllegalStateException("has user but no encryption_password")
+            listOf(amsterdamLink)
+        }
+        val repository = SubscriptionRepository(store(), fake::download, provider) { 100L }
+        val id = repository.importSubscription("https://example.com/sub/token")
+            .subscription!!.id
+
+        fail = true
+        fake.result = SubscriptionDownloadResult(body = updatedPayload)
+        val result = repository.refreshSubscription(id)
+
+        assertNotNull(result.error)
+        assertTrue(result.error.orEmpty().contains("encryption_password"))
+        val rec = repository.subscriptions.value.single()
+        assertEquals(1, rec.routes.size)
+        assertEquals(amsterdamLink, rec.routes.single().source)
+        assertNotNull(rec.subscription.lastError)
+    }
+
 }
