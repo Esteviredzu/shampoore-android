@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shampoore default palette (deep black-blue). See ui/theme/Color.kt for Compose tokens. -->
+    <color name="shampoore_window_background">#FF08090D</color>
+    <color name="shampoore_primary">#FFBDD2FF</color>
+</resources>

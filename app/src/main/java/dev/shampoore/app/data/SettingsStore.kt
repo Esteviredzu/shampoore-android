@@ -18,7 +18,7 @@ class SettingsStore(private val context: Context) {
         .map { prefs -> prefs[themeModeKey] ?: THEME_MODE_SYSTEM }
 
     val dynamicColor: Flow<Boolean> = context.settingsDataStore.data
-        .map { prefs -> prefs[dynamicColorKey] ?: true }
+        .map { prefs -> prefs[dynamicColorKey] ?: DEFAULT_DYNAMIC_COLOR }
 
     suspend fun setThemeMode(mode: Int) {
         context.settingsDataStore.edit { prefs ->
@@ -36,5 +36,8 @@ class SettingsStore(private val context: Context) {
         const val THEME_MODE_SYSTEM = 0
         const val THEME_MODE_LIGHT = 1
         const val THEME_MODE_DARK = 2
+
+        
+        const val DEFAULT_DYNAMIC_COLOR = true
     }
 }

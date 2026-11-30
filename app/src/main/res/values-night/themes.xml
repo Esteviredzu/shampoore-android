@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Deep black-blue window background: avoids a white flash before Compose draws. -->
+    <style name="Theme.Shampoore" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/shampoore_window_background</item>
+        <item name="android:colorAccent">@color/shampoore_primary</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

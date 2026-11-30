@@ -117,6 +117,7 @@ fun ConnectScreen(
     )
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Shampoore", style = MaterialTheme.typography.titleLarge) },
@@ -280,8 +281,8 @@ fun ConnectScreen(
                     onClick = onOpenAdd,
                     modifier = Modifier.size(64.dp),
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     tonalElevation = 4.dp
                 ) {
                     Box(contentAlignment = Alignment.Center) {

@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.Shampoore" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Brand window background prevents a white flash before Compose draws. -->
+    <style name="Theme.Shampoore" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/shampoore_window_background</item>
+        <item name="android:colorAccent">@color/shampoore_primary</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
 </resources>

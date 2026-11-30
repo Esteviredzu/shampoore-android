@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 initialValue = SettingsStore.THEME_MODE_SYSTEM
             )
             val dynamicColor by settingsStore.dynamicColor.collectAsStateWithLifecycle(
-                initialValue = true
+                initialValue = SettingsStore.DEFAULT_DYNAMIC_COLOR
             )
 
             var currentScreen by remember { mutableStateOf(AppScreen.MAIN) }
