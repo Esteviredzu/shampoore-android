@@ -8,17 +8,6 @@ plugins {
 
 // =========================================================================
 // shampoore AAR: сборка из исходников Go-сабмодуля core/
-//
-// Как это работает:
-//   - Если существует app/libs/shampoore.aar — используется он без сборки.
-//   - Иначе Gradle собирает app/build/shampoore-aar/shampoore.aar из core/
-//     и пересобирает его только при изменении файлов в core/.
-//   - Чтобы обновить core/ до свежего коммита с GitHub, выполните в терминале:
-//       git submodule update --remote core
-//
-// Флаги:
-//   -Pshampoore.target=android     - целевые ABI (по умолчанию android/arm64;
-//                                    для F-Droid передаётся android)
 // =========================================================================
 
 val shampooreTarget: String =
@@ -141,15 +130,31 @@ android {
         applicationId = "dev.shampoore.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            val storePath = project.findProperty("SHAMPOORE_STORE_FILE") as String?
+            if (!storePath.isNullOrEmpty() && File(storePath).exists()) {
+                storeFile = file(storePath)
+                storePassword = project.findProperty("SHAMPOORE_STORE_PASSWORD") as String?
+                keyAlias = project.findProperty("SHAMPOORE_KEY_ALIAS") as String?
+                keyPassword = project.findProperty("SHAMPOORE_KEY_PASSWORD") as String?
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            val relSign = signingConfigs.getByName("release")
+            if (relSign.storeFile != null) {
+                signingConfig = relSign
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
