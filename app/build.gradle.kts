@@ -130,27 +130,43 @@ android {
         applicationId = "dev.shampoore.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
+        versionCode = 8
         versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     signingConfigs {
         create("release") {
-            val storePath = project.findProperty("SHAMPOORE_STORE_FILE") as String?
+            val storePath = (project.findProperty("SHAMPOORE_STORE_FILE") as String?)?.trim()
             if (!storePath.isNullOrEmpty() && File(storePath).exists()) {
                 storeFile = file(storePath)
-                storePassword = project.findProperty("SHAMPOORE_STORE_PASSWORD") as String?
-                keyAlias = project.findProperty("SHAMPOORE_KEY_ALIAS") as String?
-                keyPassword = project.findProperty("SHAMPOORE_KEY_PASSWORD") as String?
+                storePassword = (project.findProperty("SHAMPOORE_STORE_PASSWORD") as String?)?.trim()
+                keyAlias = (project.findProperty("SHAMPOORE_KEY_ALIAS") as String?)?.trim()
+                keyPassword = (project.findProperty("SHAMPOORE_KEY_PASSWORD") as String?)?.trim()
             }
         }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             val relSign = signingConfigs.getByName("release")
             if (relSign.storeFile != null) {
                 signingConfig = relSign

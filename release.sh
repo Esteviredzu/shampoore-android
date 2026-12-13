@@ -41,7 +41,7 @@ Build:
   -b, --beta        Force a beta (prerelease) build
   -s, --stable      Force a stable release build
   --update-core     Run 'git submodule update --remote core' before building
-  --no-publish      Build APK only; do not bump gradle, tag, or publish
+  --no-publish      Build APKs only; do not bump gradle, tag, or publish
   -m, --notes TEXT  Custom release notes (optional)
 
 Release management (requires gh CLI):
@@ -285,7 +285,7 @@ else
         VERSION="${BASE}-dev.${SHA}"
         IS_PRERELEASE=1
         NO_PUBLISH=1
-        log "no version given; building local dev APK ($VERSION)"
+        log "no version given; building local dev APKs ($VERSION)"
     fi
 fi
 
@@ -311,21 +311,32 @@ if [ "$NO_PUBLISH" -eq 0 ]; then
 fi
 
 mkdir -p dist
-OUT_APK="dist/shampoore-${TAG}.apk"
+rm -f "dist/shampoore-${TAG}"*.apk
+OUT_APKS=()
 
 if grep -q "SHAMPOORE_STORE_FILE" "$HOME/.gradle/gradle.properties" 2>/dev/null; then
-    log "building signed universal release APK ($TAG)..."
-    ./gradlew assembleRelease -Pshampoore.target=android
-    BUILT_APK="app/build/outputs/apk/release/app-release.apk"
+    log "building signed split release APKs ($TAG)..."
+    ./gradlew assembleRelease -Pshampoore.target=android/arm64,android/arm,android/amd64
+    APK_DIR="app/build/outputs/apk/release"
+    SUFFIX="release"
 else
-    log "warning: SHAMPOORE_STORE_FILE not set in ~/.gradle/gradle.properties; building debug APK"
-    ./gradlew assembleDebug -Pshampoore.target=android
-    BUILT_APK="app/build/outputs/apk/debug/app-debug.apk"
+    log "warning: SHAMPOORE_STORE_FILE not set in ~/.gradle/gradle.properties; building debug APKs"
+    ./gradlew assembleDebug -Pshampoore.target=android/arm64,android/arm,android/amd64
+    APK_DIR="app/build/outputs/apk/debug"
+    SUFFIX="debug"
 fi
 
-[ -f "$BUILT_APK" ] || die "expected APK not found at $BUILT_APK"
-cp "$BUILT_APK" "$OUT_APK"
-log "APK ready: $OUT_APK ($(du -h "$OUT_APK" | cut -f1))"
+for abi in arm64-v8a armeabi-v7a x86_64; do
+    src="${APK_DIR}/app-${abi}-${SUFFIX}.apk"
+    if [ -f "$src" ]; then
+        dst="dist/shampoore-${TAG}-${abi}.apk"
+        cp "$src" "$dst"
+        OUT_APKS+=("$dst")
+        log "APK ready: $dst ($(du -h "$dst" | cut -f1))"
+    fi
+done
+
+[ ${#OUT_APKS[@]} -gt 0 ] || die "no APKs found in $APK_DIR"
 
 if [ "$NO_PUBLISH" -eq 0 ]; then
     git add -A
@@ -337,7 +348,7 @@ if [ "$NO_PUBLISH" -eq 0 ]; then
     git push origin "$TAG"
 
     log "creating GitHub release $TAG..."
-    GH_ARGS=("$TAG" "$OUT_APK" "--title" "shampoore $TAG")
+    GH_ARGS=("$TAG" "${OUT_APKS[@]}" "--title" "shampoore $TAG")
     if [ "$IS_PRERELEASE" -eq 1 ]; then
         GH_ARGS+=("--prerelease")
     fi
