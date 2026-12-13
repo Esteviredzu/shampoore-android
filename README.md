@@ -1,34 +1,33 @@
 # shampoore-android
 
-Android-клиент для [shampoore-core](https://github.com/Esteviredzu/shampoore).
+Android-клиент для [shampoore](https://github.com/Esteviredzu/shampoore).
 
-Приложение поднимает VPN-подключение к shampoore, импортирует конфигурацию `shampoore://` или конфиг, который поддерживает ядро. Go-ядро подключается как `shampoore.aar`.
+## Сборка
 
-## Что умеет
+Исходный код Go-ядра подключён в папку `core/` как git-сабмодуль на фиксированном коммите. При сборке проекта Gradle проверяет изменения в `core/` и при необходимости компилирует пакет `./mobile` через `gomobile bind` в `app/build/shampoore-aar/shampoore.aar`.
 
-- Работать как Android VPN-клиент через TUN.
-- Импортировать конфигурацию `shampoore://` и конфиг из файла или URL, если это поддерживает ядро.
-- Показывать состояние подключения и статистику из ядра.
-- Фильтровать трафик по GeoIP. На клиенте включённые GeoIP-правила пускают трафик в обход туннеля. Список IP можно загрузить по ссылке: ```https://github.com/ipverse/country-ip-blocks/blob/master/country/ru/ipv4-aggregated.txt```.
-- Фильтровать конкретные приложения: выбирать, какие приложения идут через туннель, а какие в обход.
-- Подключать готовый список приложений для фильтра. Готовая ссылка для популярных российских приложений: ```https://github.com/Esteviredzu/russian_apps_android/blob/main/russian_apps.txt```.
+Чтобы обновить сабмодуль ядра до последнего коммита из основного репозитория:
 
-## Как работает
-
-Приложение запускает Go-ядро из `shampoore.aar` и передаёт ему файловый дескриптор TUN. Ядро отвечает за транспорты, мультиплексор, шифрование и соединение с выходной нодой. Приложение управляет VPN-сервисом.
+```bash
+git submodule update --remote core
+```
 
 ## Быстрый старт
 
-1. Откройте проект в Android Studio.
-2. Дождитесь Gradle Sync. При первой синхронизации скачается `shampoore.aar` из релизов `shampoore-core` и закэшируется в `app/build/shampoore-core/`.
-3. Подключите устройство или запустите эмулятор.
-4. Нажмите Run.
+1. Установите **Go**, **Android NDK** и **gomobile** (`go install golang.org/x/mobile/cmd/gomobile@latest && ~/go/bin/gomobile init`).
+2. Клонируйте репозиторий вместе с сабмодулем ядра:
+
+```bash
+git clone --recurse-submodules https://github.com/Esteviredzu/shampoore
+```
+
+3. Откройте проект в Android Studio и дождитесь завершения Gradle Sync - во время синхронизации скомпилируется `shampoore.aar`.
+4. Подключите смартфон или запустите эмулятор и нажмите **Run**.
 
 ## Локальный AAR
 
-Если нужен свой `shampoore.aar`, соберите его в `shampoore-core` и положите в `app/libs/shampoore.aar`. Gradle возьмёт локальный файл и не будет скачивать AAR. Чтобы вернуться к скачиванию, удалите `app/libs/shampoore.aar`.
-
+Если нужно протестировать свой `shampoore.aar` без пересборки из `core/`, положите файл в `app/libs/shampoore.aar`. Gradle возьмёт локальную копию и пропустит компиляцию ядра. Чтобы вернуться к сборке из исходников, удалите `app/libs/shampoore.aar`.
 
 ## Ссылки
 
-- Основной проект: https://github.com/Esteviredzu/shampoore
+- Основной репо: https://github.com/Esteviredzu/shampoore

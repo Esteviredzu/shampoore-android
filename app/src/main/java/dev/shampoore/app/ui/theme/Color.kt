@@ -97,3 +97,15 @@ val ShampooreOnErrorContainerLight = Color(0xFF410002)
 
 val ShampooreScrim = Color(0xFF000000)
 
+
+val ShampooreSuccessLight = Color(0xFF2E7D32)
+val ShampooreSuccessDark = Color(0xFF7ADFA0)
+
+
+val ShampooreAmberLight = Color(0xFFB26A00)
+val ShampooreAmberDark = Color(0xFFFFC46B)
+
+
+val ShampooreWarningLight = Color(0xFF8A6D00)
+val ShampooreWarningDark = Color(0xFFE6C84A)
+

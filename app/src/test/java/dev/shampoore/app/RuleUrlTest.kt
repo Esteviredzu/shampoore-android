@@ -2,12 +2,8 @@ package dev.shampoore.app
 
 import dev.shampoore.app.data.isSupportedRuleUrl
 import dev.shampoore.app.data.normalizeRuleUrl
-import dev.shampoore.app.data.remoteRuleContentError
-import dev.shampoore.app.data.ruleFileNameFromUrl
-import dev.shampoore.app.data.ruleSourceHost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,45 +59,5 @@ class RuleUrlTest {
         assertFalse(isSupportedRuleUrl("ftp://example.com/ru.txt"))
         assertFalse(isSupportedRuleUrl("example.com/ru.txt"))
         assertFalse(isSupportedRuleUrl(""))
-    }
-
-    @Test
-    fun fileNameIsTakenFromTheLastPathSegment() {
-        assertEquals(
-            "ipv4-aggregated.txt",
-            ruleFileNameFromUrl("https://example.com/lists/ipv4-aggregated.txt?raw=true")
-        )
-        assertEquals(
-            "ru rules.txt",
-            ruleFileNameFromUrl("https://example.com/lists/ru%20rules.txt")
-        )
-        assertNull(ruleFileNameFromUrl("https://example.com/"))
-    }
-
-    @Test
-    fun htmlAndEmptyDownloadsAreRejected() {
-        assertNull(remoteRuleContentError("1.2.3.0/24\n5.6.7.0/24\n"))
-        assertNull(remoteRuleContentError("{\"cidrs\":[\"1.2.3.0/24\"]}", "application/json"))
-        assertEquals(
-            "The downloaded file is empty",
-            remoteRuleContentError("   ")
-        )
-        assertEquals(
-            "The link points to an HTML page, not a rule file",
-            remoteRuleContentError("<!DOCTYPE html><html></html>")
-        )
-        assertEquals(
-            "The link points to an HTML page, not a rule file",
-            remoteRuleContentError("1.2.3.0/24", "text/html; charset=utf-8")
-        )
-    }
-
-    @Test
-    fun sourceHostIsParsedForCards() {
-        assertEquals(
-            "raw.githubusercontent.com",
-            ruleSourceHost("https://raw.githubusercontent.com/user/repo/main/ru.txt")
-        )
-        assertNull(ruleSourceHost("not a link"))
     }
 }

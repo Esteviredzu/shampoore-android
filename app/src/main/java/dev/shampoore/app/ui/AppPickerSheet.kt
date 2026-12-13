@@ -1,16 +1,17 @@
 package dev.shampoore.app.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,23 +19,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -63,248 +58,272 @@ import kotlinx.coroutines.withContext
 
 
 
-@OptIn(ExperimentalMaterial3Api::class)
+
+
+
+
 @Composable
-fun AppPickerSheet(
+fun AppsSelectionList(
     installedApps: List<InstalledAppInfo>,
     loading: Boolean,
-    initialSelection: Set<String>,
-    onDismiss: () -> Unit,
-    onSave: (Set<String>) -> Unit
+    selectedBypass: Set<String>,
+    selectedBlocked: Set<String>,
+    onSelectionChange: (bypass: Set<String>, blocked: Set<String>) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var query by remember { mutableStateOf("") }
-    var showSystemApps by remember { mutableStateOf(false) }
-    var selected by remember(initialSelection) { mutableStateOf(initialSelection) }
 
-    fun toggle(packageName: String) {
-        selected = if (packageName in selected) {
-            selected - packageName
+    fun isSelected(packageName: String) =
+        packageName in selectedBypass || packageName in selectedBlocked
+
+    fun toggleSelected(packageName: String) {
+        if (isSelected(packageName)) {
+            onSelectionChange(selectedBypass - packageName, selectedBlocked - packageName)
         } else {
-            selected + packageName
+            onSelectionChange(selectedBypass + packageName, selectedBlocked)
         }
     }
 
-    val filtered = remember(installedApps, query, showSystemApps) {
+    fun setBlocked(packageName: String, block: Boolean) {
+        if (block) {
+            onSelectionChange(selectedBypass - packageName, selectedBlocked + packageName)
+        } else {
+            onSelectionChange(selectedBypass + packageName, selectedBlocked - packageName)
+        }
+    }
+
+    val filtered = remember(installedApps, query) {
         val needle = query.trim()
         installedApps.filter { app ->
-            (showSystemApps || !app.isSystem) &&
-                (needle.isEmpty() ||
-                    app.label.contains(needle, ignoreCase = true) ||
-                    app.packageName.contains(needle, ignoreCase = true))
+            needle.isEmpty() ||
+                app.label.contains(needle, ignoreCase = true) ||
+                app.packageName.contains(needle, ignoreCase = true)
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
+    val total = selectedBypass.size + selectedBlocked.size
+
+    Column(modifier = modifier.fillMaxSize()) {
+        TextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search apps") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+
+        if (total > 0) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 4.dp),
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Choose apps",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (selected.isEmpty()) {
-                            "No apps selected"
-                        } else {
-                            "${selected.size} selected"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                val allFilteredSelected = filtered.isNotEmpty() &&
-                    filtered.all { it.packageName in selected }
-                TextButton(
-                    onClick = {
-                        val filteredPackages = filtered.map { it.packageName }
-                        selected = if (allFilteredSelected) {
-                            selected - filteredPackages.toSet()
-                        } else {
-                            selected + filteredPackages
-                        }
-                    }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                 ) {
-                    Text(if (allFilteredSelected) "Clear" else "Select all")
-                }
-            }
-
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Search apps or packages") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(28.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 24.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Show system apps", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        text = "Hidden by default",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Selected: $total",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                     )
                 }
-                Switch(checked = showSystemApps, onCheckedChange = { showSystemApps = it })
             }
+        }
 
-            when {
-                loading && installedApps.isEmpty() -> {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-
-                filtered.isEmpty() -> {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "No apps found",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(filtered, key = { it.packageName }) { app ->
-                            val checked = app.packageName in selected
-                            val containerColor by animateColorAsState(
-                                targetValue = if (checked) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                animationSpec = tween(220),
-                                label = "appRowContainer"
-                            )
-                            val contentColor by animateColorAsState(
-                                targetValue = if (checked) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                animationSpec = tween(220),
-                                label = "appRowContent"
-                            )
-                            Surface(
-                                onClick = { toggle(app.packageName) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                color = containerColor,
-                                contentColor = contentColor
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    AppIcon(app.packageName)
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = app.label,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (app.isSystem) {
-                                                "${app.packageName} \u00B7 system"
-                                            } else {
-                                                app.packageName
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = contentColor.copy(alpha = 0.7f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Checkbox(
-                                        checked = checked,
-                                        onCheckedChange = { toggle(app.packageName) },
-                                        colors = CheckboxDefaults.colors(
-                                            checkedColor = MaterialTheme.colorScheme.primary,
-                                            uncheckedColor = MaterialTheme.colorScheme.outline
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                tonalElevation = 3.dp
-            ) {
-                Row(
+        when {
+            loading && installedApps.isEmpty() -> {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
                 ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.height(56.dp),
-                        shape = RoundedCornerShape(28.dp)
-                    ) {
-                        Text("Cancel")
-                    }
-                    Button(
-                        onClick = { onSave(selected) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(56.dp),
-                        shape = RoundedCornerShape(28.dp)
-                    ) {
-                        Text(
-                            if (selected.isEmpty()) {
-                                "Save"
-                            } else {
-                                "Save (${selected.size})"
-                            }
+                    CircularProgressIndicator()
+                }
+            }
+
+            filtered.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No apps found",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    items(filtered, key = { it.packageName }) { app ->
+                        AppSelectionRow(
+                            app = app,
+                            selected = isSelected(app.packageName),
+                            blocked = app.packageName in selectedBlocked,
+                            onToggleSelected = { toggleSelected(app.packageName) },
+                            onSetBlocked = { setBlocked(app.packageName, it) }
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+
+
+
+
+@Composable
+private fun AppSelectionRow(
+    app: InstalledAppInfo,
+    selected: Boolean,
+    blocked: Boolean,
+    onToggleSelected: () -> Unit,
+    onSetBlocked: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clickable(onClick = onToggleSelected)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AppIcon(app.packageName)
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = app.label,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (selected) {
+            Spacer(Modifier.width(10.dp))
+            ModePill(blocked = blocked, onSetBlocked = onSetBlocked)
+        }
+        Spacer(Modifier.width(12.dp))
+        SelectionIndicator(selected = selected, blocked = blocked, onToggle = onToggleSelected)
+    }
+}
+
+
+@Composable
+private fun ModePill(
+    blocked: Boolean,
+    onSetBlocked: (Boolean) -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.height(32.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ModeSegment(
+                label = "Direct",
+                active = !blocked,
+                activeColor = MaterialTheme.colorScheme.primary,
+                onClick = { onSetBlocked(false) }
+            )
+            ModeSegment(
+                label = "Block",
+                active = blocked,
+                activeColor = MaterialTheme.colorScheme.error,
+                onClick = { onSetBlocked(true) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeSegment(
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (active) activeColor else Color.Transparent,
+        contentColor = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxHeight()
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+
+@Composable
+private fun SelectionIndicator(
+    selected: Boolean,
+    blocked: Boolean,
+    onToggle: () -> Unit
+) {
+    val accent = if (blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val fill by animateColorAsState(
+        targetValue = if (selected) accent else Color.Transparent,
+        label = "appSelectionFill"
+    )
+
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(fill)
+            .border(
+                width = 1.5.dp,
+                color = if (selected) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
+                shape = CircleShape
+            )
+            .clickable(onClick = onToggle),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = if (blocked) "Blocked" else "Direct",
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
@@ -328,14 +347,14 @@ private fun AppIcon(packageName: String) {
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
         )
     } else {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
@@ -347,3 +366,4 @@ private fun AppIcon(packageName: String) {
         }
     }
 }
+

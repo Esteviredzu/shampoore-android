@@ -19,6 +19,7 @@ import androidx.core.app.NotificationCompat
 import dev.shampoore.app.MainActivity
 import dev.shampoore.app.R
 import dev.shampoore.app.data.AppRuleStore
+import dev.shampoore.app.data.ShrulesRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +31,7 @@ import kotlinx.coroutines.withContext
 import mobile.Mobile
 import mobile.SocketProtector
 import mobile.StateListener
+import org.json.JSONObject
 
 class ShampooreVpnService : VpnService() {
 
@@ -49,6 +51,7 @@ class ShampooreVpnService : VpnService() {
     @Volatile private var serviceDestroyed = false
 
     @Volatile private var callbackRegistered = false
+    @Volatile private var protectedSocketSeen = false
     @Volatile private var networkDebounceJob: Job? = null
     private var lastTransport: Int = -1
     private var lastNetwork: Network? = null
@@ -71,60 +74,93 @@ class ShampooreVpnService : VpnService() {
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            val transport = transportOf(network)
-            synchronized(networkLock) {
-                if (transport != 0) {
-                    lastTransport = transport
-                    lastNetwork = network
-                }
-            }
-            scheduleNetworkChange()
+            handlePhysicalNetwork(network)
         }
 
         override fun onLost(network: Network) {
-            synchronized(networkLock) {
+            val changed = synchronized(networkLock) {
                 if (lastNetwork == network) {
                     lastNetwork = null
                     lastTransport = -1
+                    true
+                } else {
+                    false
                 }
-            }
-            scheduleNetworkChange()
-        }
-
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
-            val transport = transportFor(caps)
-            if (transport == 0) return
-            val changed = synchronized(networkLock) {
-                val different = transport != lastTransport || lastNetwork != network
-                lastTransport = transport
-                lastNetwork = network
-                different
             }
             if (changed) scheduleNetworkChange()
         }
-    }
 
-    
-    
-    
-    
-    private val defaultNetworkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) = scheduleNetworkChange()
-        override fun onLost(network: Network) = scheduleNetworkChange()
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) =
-            scheduleNetworkChange()
-    }
-
-    
-    
-    private val socketProtector = object : SocketProtector {
-        override fun protect(fd: Long): Boolean = try {
-            this@ShampooreVpnService.protect(fd.toInt())
-        } catch (t: Throwable) {
-            Log.w(TAG, "protect(fd=$fd) failed", t)
-            false
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            handlePhysicalNetwork(network, caps)
         }
+    }
+
+    
+
+
+
+
+    private fun handlePhysicalNetwork(network: Network, caps: NetworkCapabilities? = null) {
+        val resolved = caps ?: run {
+            val cm = connectivityManager ?: return
+            runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: return
+        }
+        if (resolved.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+        val transport = transportFor(resolved)
+        if (transport == 0) return
+        val changed = synchronized(networkLock) {
+            val different = transport != lastTransport || lastNetwork != network
+            lastTransport = transport
+            lastNetwork = network
+            different
+        }
+        if (changed) scheduleNetworkChange()
+    }
+
+    
+
+
+
+
+
+
+    private val socketProtector = object : SocketProtector {
+        override fun protect(fd: Long): Boolean {
+            val protected = try {
+                this@ShampooreVpnService.protect(fd.toInt())
+            } catch (t: Throwable) {
+                Log.w(TAG, "protect(fd=$fd) threw", t)
+                false
+            }
+            if (!protected) {
+                Log.w(TAG, "VpnService.protect($fd) returned false")
+            } else if (!protectedSocketSeen) {
+                protectedSocketSeen = true
+                Log.i(TAG, "socket protector is in use (first protected fd=$fd)")
+            }
+            return protected
+        }
+    }
+
+    
+
+
+
+
+
+
+
+    private fun installSocketProtector(): Boolean {
+        val installed = runCatching { Mobile.setSocketProtector(socketProtector) }
+            .onFailure { Log.e(TAG, "setSocketProtector failed", it) }
+            .isSuccess
+        if (!installed) {
+            Log.e(
+                TAG,
+                "socket protector is not installed: direct (bypassed) sockets can loop into tun0"
+            )
+        }
+        return installed
     }
 
     
@@ -191,12 +227,6 @@ class ShampooreVpnService : VpnService() {
         else -> 0
     }
 
-    private fun transportOf(network: Network): Int {
-        val cm = connectivityManager ?: return 0
-        val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: return 0
-        return transportFor(caps)
-    }
-
     private fun scheduleNetworkChange() {
         if (stopping || cancelling || serviceDestroyed) return
         synchronized(networkLock) {
@@ -216,14 +246,11 @@ class ShampooreVpnService : VpnService() {
             Log.w(TAG, "ConnectivityManager unavailable")
             return
         }
-        var registered = false
-        runCatching { cm.registerNetworkCallback(networkRequest, networkCallback) }
-            .onSuccess { registered = true }
-            .onFailure { Log.w(TAG, "registerNetworkCallback failed", it) }
-        runCatching { cm.registerDefaultNetworkCallback(defaultNetworkCallback) }
-            .onSuccess { registered = true }
-            .onFailure { Log.w(TAG, "registerDefaultNetworkCallback failed", it) }
-        callbackRegistered = registered
+        callbackRegistered = runCatching {
+            cm.registerNetworkCallback(networkRequest, networkCallback)
+        }.onFailure {
+            Log.w(TAG, "registerNetworkCallback failed", it)
+        }.isSuccess
     }
 
     private fun postUi(block: () -> Unit) {
@@ -273,10 +300,27 @@ class ShampooreVpnService : VpnService() {
                 Log.i(TAG, "startVpn begin source=${source.take(120)}")
 
                 
-                val rulesDir = java.io.File(filesDir, "rules").apply {
-                    if (!exists()) mkdirs()
-                }
-                runCatching { Mobile.initRules(rulesDir.absolutePath) }
+                
+                
+                
+                
+                
+                installSocketProtector()
+
+                val rulesRepository = ShrulesRepository(this@ShampooreVpnService)
+                val loadedProfiles = runCatching { rulesRepository.initRules() }
+                    .onFailure { Log.w(TAG, "rules init failed", it) }
+                    .getOrNull()
+                val rulesStatus = runCatching { rulesRepository.syncProfile() }
+                    .onFailure { Log.w(TAG, "rule engine init failed", it) }
+                    .getOrNull()
+                Log.i(
+                    TAG,
+                    "rules prepared before startClientVPN: profiles=$loadedProfiles " +
+                        "compiled=${rulesStatus?.rules ?: 0} enabled=${rulesStatus?.ok ?: false}"
+                )
+
+                val effectiveSource = buildEffectiveSource(source)
 
                 val builder = Builder()
                     .setSession("Shampoore")
@@ -292,32 +336,57 @@ class ShampooreVpnService : VpnService() {
                 
                 
                 
-                try {
-                    builder.addDisallowedApplication(packageName)
-                } catch (e: Exception) {
-                    Log.w(TAG, "addDisallowedApplication failed", e)
+                
+                
+                
+                
+                
+                
+                
+                val appRules = AppRuleStore(this@ShampooreVpnService)
+                val bypassPackages = runCatching { appRules.bypassPackages() }
+                    .getOrElse {
+                        Log.w(TAG, "failed to load per-app bypass rules", it)
+                        emptySet()
+                    }
+                val blockedPackages = runCatching { appRules.blockedPackages() }
+                    .getOrElse {
+                        Log.w(TAG, "failed to load per-app block rules", it)
+                        emptySet()
+                    }
+                if (bypassPackages.isNotEmpty()) {
+                    Log.i(TAG, "per-app bypass: ${bypassPackages.size} package(s)")
+                }
+                val disallowed = disallowedPackages(packageName, bypassPackages, blockedPackages)
+                for (pkg in disallowed) {
+                    runCatching { builder.addDisallowedApplication(pkg) }
+                        .onFailure {
+                            if (pkg == packageName) {
+                                Log.e(
+                                    TAG,
+                                    "addDisallowedApplication($pkg) failed: our own sockets " +
+                                        "would be captured by tun0",
+                                    it
+                                )
+                            } else {
+                                Log.w(TAG, "addDisallowedApplication($pkg) failed", it)
+                            }
+                        }
+                }
+                if (blockedPackages.isNotEmpty()) {
+                    
+                    
+                    Log.i(TAG, "per-app block: ${blockedPackages.size} package(s) tunnelled")
                 }
 
                 
                 
                 
-                
-                val bypassPackages = runCatching {
-                    AppRuleStore(this@ShampooreVpnService).getActiveBypassPackages()
-                }.getOrElse {
-                    Log.w(TAG, "failed to load per-app bypass rules", it)
-                    emptySet()
-                }
-                if (bypassPackages.isNotEmpty()) {
-                    Log.i(TAG, "per-app bypass: ${bypassPackages.size} package(s)")
-                }
-                for (pkg in bypassPackages) {
-                    if (pkg == packageName) continue
-                    runCatching { builder.addDisallowedApplication(pkg) }
-                        .onFailure {
-                            Log.w(TAG, "addDisallowedApplication($pkg) failed", it)
-                        }
-                }
+                Log.i(
+                    TAG,
+                    "vpn config: session=Shampoore mtu=1500 addr=172.19.0.1/30 route=0.0.0.0/0 " +
+                        "dns=[1.1.1.1, 8.8.8.8] blocking=false disallowed=$disallowed"
+                )
 
                 Log.d(TAG, "establishing VPN interface")
                 val pfd = builder.establish()
@@ -345,11 +414,8 @@ class ShampooreVpnService : VpnService() {
                     return@launch
                 }
 
-                registerCallbackSafe()
-
                 Log.i(TAG, "calling Mobile.startClientVPN")
-                runCatching { Mobile.setSocketProtector(socketProtector) }
-                    .onFailure { Log.w(TAG, "setSocketProtector failed", it) }
+                
                 
                 
                 runCatching { Mobile.setStateListener(coreStateListener) }
@@ -361,7 +427,7 @@ class ShampooreVpnService : VpnService() {
                     return@launch
                 }
 
-                val err = Mobile.startClientVPN(source, rawFd.toLong(), 1500L)
+                val err = Mobile.startClientVPN(effectiveSource, rawFd.toLong(), 1500L)
 
                 if (err.isEmpty()) {
                     Log.i(TAG, "Mobile.startClientVPN success")
@@ -371,6 +437,9 @@ class ShampooreVpnService : VpnService() {
                         fdHandedToGo = true
                         currentFd = -1
                     }
+                    
+                    
+                    registerCallbackSafe()
                     if (cancelling) {
                         runCatching { Mobile.stopClient() }
                     }
@@ -386,12 +455,48 @@ class ShampooreVpnService : VpnService() {
         }
     }
 
+    private fun buildEffectiveSource(source: String): String {
+        
+        return runCatching { applyAdvanced(source, DNS_INTERCEPT, BLOCK_QUIC) }
+            .getOrDefault(source)
+    }
+
+    
+
+
+
+
+    private fun applyAdvanced(source: String, dnsIntercept: Boolean, blockQuic: Boolean): String {
+        val trimmed = source.trim()
+        return when {
+            trimmed.startsWith("{") -> {
+                val obj = JSONObject(trimmed)
+                val advanced = obj.optJSONObject("advanced") ?: JSONObject()
+                if (!advanced.has("dns_intercept")) advanced.put("dns_intercept", dnsIntercept)
+                if (!advanced.has("block_quic")) advanced.put("block_quic", blockQuic)
+                obj.put("advanced", advanced)
+                obj.toString()
+            }
+            trimmed.startsWith("shampoore://") -> {
+                val sep = if (trimmed.contains("?")) "&" else "?"
+                val extra = buildString {
+                    if (!trimmed.contains("a.dns_intercept=")) append("a.dns_intercept=$dnsIntercept")
+                    if (!trimmed.contains("a.block_quic=")) {
+                        if (isNotEmpty()) append("&")
+                        append("a.block_quic=$blockQuic")
+                    }
+                }
+                if (extra.isEmpty()) trimmed else trimmed + sep + extra
+            }
+            else -> trimmed
+        }
+    }
+
     private fun unregisterCallbackSafe() {
         if (!callbackRegistered) return
         callbackRegistered = false
         val cm = connectivityManager ?: return
         runCatching { cm.unregisterNetworkCallback(networkCallback) }
-        runCatching { cm.unregisterNetworkCallback(defaultNetworkCallback) }
     }
 
     private fun closeFdIfNotHanded() {
@@ -431,6 +536,8 @@ class ShampooreVpnService : VpnService() {
         }
 
         scope.launch {
+            
+            
             runCatching { Mobile.stopClient() }
             runCatching { Mobile.clearSocketProtector() }
             runCatching { Mobile.setStateListener(null) }
@@ -470,6 +577,7 @@ class ShampooreVpnService : VpnService() {
 
         
         Thread({
+            
             runCatching { Mobile.stopClient() }
             runCatching { Mobile.clearSocketProtector() }
             runCatching { Mobile.setStateListener(null) }
@@ -522,5 +630,7 @@ class ShampooreVpnService : VpnService() {
         private const val NOTIFICATION_ID = 1001
         private const val NETWORK_CHANGE_DEBOUNCE_MS = 400L
         private const val DEFAULT_CORE_ERROR = "VPN core error"
+        private const val DNS_INTERCEPT = true
+        private const val BLOCK_QUIC = false
     }
 }

@@ -3,31 +3,38 @@ package dev.shampoore.app.viewmodel
 import android.app.Application
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import dev.shampoore.app.data.AppRuleItem
 import dev.shampoore.app.data.AppRuleStore
-import dev.shampoore.app.data.CUSTOM_APP_RULE_NAME
 import dev.shampoore.app.data.ConfigStore
 import dev.shampoore.app.data.InstalledAppInfo
-import dev.shampoore.app.data.RemoteUpdateResult
-import dev.shampoore.app.data.RuleItem
-import dev.shampoore.app.data.RuleStore
+import dev.shampoore.app.data.CatalogKind
+import dev.shampoore.app.data.CatalogUpdateScheduler
+import dev.shampoore.app.data.SettingsStore
+import dev.shampoore.app.data.ShrulesCompileStatus
+import dev.shampoore.app.data.ShrulesCompiler
+import dev.shampoore.app.data.ShrulesRepository
 import dev.shampoore.app.data.SubscriptionRecord
 import dev.shampoore.app.data.SubscriptionRepository
+import dev.shampoore.app.data.TransportSchema
 import dev.shampoore.app.data.VpnConfig
-import dev.shampoore.app.data.ruleSourceHost
 import dev.shampoore.app.data.toVpnConfigs
+import dev.shampoore.app.stats.MultipipeStatus
 import dev.shampoore.app.stats.StatsData
+import dev.shampoore.app.stats.TransportNames
+import dev.shampoore.app.stats.TransportNaming
 import dev.shampoore.app.vpn.VpnBridge
 import dev.shampoore.app.vpn.VpnState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -35,9 +42,12 @@ import kotlinx.coroutines.withContext
 import mobile.Mobile
 import java.util.Locale
 
+private const val MULTIPIPE_POLL_MS = 1000L
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val configStore = ConfigStore(application)
-    private val ruleStore = RuleStore(application)
+    private val shrulesRepository = ShrulesRepository(application)
+    private val settingsStore = SettingsStore(application)
     private val appRuleStore = AppRuleStore(application)
     private val subscriptionRepository = SubscriptionRepository(application)
 
@@ -58,35 +68,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedConfig = MutableStateFlow<VpnConfig?>(null)
     val selectedConfig: StateFlow<VpnConfig?> = _selectedConfig
 
+    private val transportSchemaNames: Map<String, String> by lazy {
+        runCatching {
+            TransportSchema.parseList(Mobile.getTransportSchemas())
+                .filter { it.kind.isNotBlank() }
+                .associate { it.kind to it.displayName }
+        }.getOrDefault(emptyMap())
+    }
+
+    
+    val transportNames: StateFlow<TransportNames> = _selectedConfig
+        .map { cfg ->
+            TransportNaming.resolve(
+                profile = TransportNaming.profileTransports(cfg?.source),
+                schemaNames = transportSchemaNames
+            )
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, TransportNames.EMPTY)
+
     private val _stats = MutableStateFlow<StatsData?>(null)
     val stats: StateFlow<StatsData?> = _stats
 
-    private val _rules = MutableStateFlow<List<RuleItem>>(emptyList())
-    val rules: StateFlow<List<RuleItem>> = _rules
+    private val _shrulesText = MutableStateFlow("")
+    val shrulesText: StateFlow<String> = _shrulesText
 
-    private val _rulesImporting = MutableStateFlow(false)
-    val rulesImporting: StateFlow<Boolean> = _rulesImporting
+    
+    private val _savedRulesText = MutableStateFlow("")
+    val savedRulesText: StateFlow<String> = _savedRulesText
 
-    private val _rulesRefreshing = MutableStateFlow(false)
-    val rulesRefreshing: StateFlow<Boolean> = _rulesRefreshing
+    private val _shrulesStatus = MutableStateFlow<ShrulesCompileStatus?>(null)
+    val shrulesStatus: StateFlow<ShrulesCompileStatus?> = _shrulesStatus
 
-    private val _rulesUpdating = MutableStateFlow<String?>(null)
-    val rulesUpdating: StateFlow<String?> = _rulesUpdating
+    private val _shrulesBusy = MutableStateFlow(false)
+    val shrulesBusy: StateFlow<Boolean> = _shrulesBusy
+
+    private val _rulesProgress = MutableStateFlow<Int?>(null)
+    val rulesProgress: StateFlow<Int?> = _rulesProgress
+
+    private val _rulesStep = MutableStateFlow<String?>(null)
+    val rulesStep: StateFlow<String?> = _rulesStep
+
+    val geositeCatalogUrl: StateFlow<String> = settingsStore.geositeCatalogUrl
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsStore.DEFAULT_GEOSITE_URL)
+    val geoipCatalogUrl: StateFlow<String> = settingsStore.geoipCatalogUrl
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsStore.DEFAULT_GEOIP_URL)
+    val catalogUpdateIntervalHours: StateFlow<Int> = settingsStore.catalogUpdateIntervalHours
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            SettingsStore.DEFAULT_CATALOG_UPDATE_INTERVAL_HOURS
+        )
 
     private val _rulesMessage = MutableStateFlow<String?>(null)
     val rulesMessage: StateFlow<String?> = _rulesMessage
 
-    private val _appRules = MutableStateFlow<List<AppRuleItem>>(emptyList())
-    val appRules: StateFlow<List<AppRuleItem>> = _appRules
+    private val _selectedBypass = MutableStateFlow<Set<String>>(emptySet())
+    val selectedBypass: StateFlow<Set<String>> = _selectedBypass
 
-    private val _appRulesImporting = MutableStateFlow(false)
-    val appRulesImporting: StateFlow<Boolean> = _appRulesImporting
-
-    private val _appRulesRefreshing = MutableStateFlow(false)
-    val appRulesRefreshing: StateFlow<Boolean> = _appRulesRefreshing
-
-    private val _appRulesUpdating = MutableStateFlow<String?>(null)
-    val appRulesUpdating: StateFlow<String?> = _appRulesUpdating
+    private val _selectedBlocked = MutableStateFlow<Set<String>>(emptySet())
+    val selectedBlocked: StateFlow<Set<String>> = _selectedBlocked
 
     private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps
@@ -105,8 +146,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             subscriptionRepository.subscriptions.collect { validateSelection() }
         }
-        loadRules()
-        loadAppRules()
+        loadShrules()
+        observeCatalogSchedule()
+        loadAppSelection()
         startStatsPolling()
     }
 
@@ -132,115 +174,163 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         configStore.configs.first() +
             subscriptionRepository.subscriptions.value.flatMap { it.toVpnConfigs() }
 
-    fun loadRules() {
+    fun loadShrules() {
         viewModelScope.launch {
-            _rules.value = ruleStore.getRulesList()
+            val draft = shrulesRepository.readDraft()
+            _shrulesText.value = draft
+            _savedRulesText.value = draft
+            
+            
+            val status = shrulesRepository.syncProfile() ?: shrulesRepository.installedStatus()
+            status?.let { _shrulesStatus.value = it }
         }
+    }
+
+    private fun observeCatalogSchedule() {
+        viewModelScope.launch {
+            settingsStore.catalogUpdateIntervalHours.collect { hours ->
+                CatalogUpdateScheduler.sync(getApplication<Application>(), hours)
+            }
+        }
+    }
+
+    fun updateShrulesText(text: String) {
+        _shrulesText.value = text
+    }
+
+    fun saveAndCompile(text: String) {
+        if (_shrulesBusy.value) return
+        if (text == _savedRulesText.value) return
+        viewModelScope.launch { applyRules(text, forceDownload = false) }
     }
 
     
 
 
 
-    fun refreshRules() {
-        if (_rulesRefreshing.value || _rulesImporting.value) return
-        _rulesRefreshing.value = true
-        viewModelScope.launch {
-            try {
-                val update = ruleStore.updateRemoteRules()
-                val reloadError = ruleStore.reloadRulesFromDisk()
-                _rules.value = ruleStore.getRulesList()
-                _rulesMessage.value = update.error
-                    ?: updateFailuresMessage(update)
-                    ?: reloadError
-                    ?: update.updated.takeIf { it.isNotEmpty() }
-                        ?.let { "Updated ${it.size} linked rule(s)" }
-            } finally {
-                _rulesRefreshing.value = false
+    fun refreshCatalogData() {
+        val saved = _savedRulesText.value
+        if (_shrulesBusy.value) return
+        if (ShrulesCompiler.catalogKinds(saved).isEmpty()) return
+        viewModelScope.launch { applyRules(saved, forceDownload = true) }
+    }
+
+    private suspend fun applyRules(text: String, forceDownload: Boolean) {
+        _shrulesBusy.value = true
+        _rulesProgress.value = 0
+        try {
+            _shrulesText.value = text
+            shrulesRepository.writeDraft(text)
+
+            if (text.isBlank()) {
+                _rulesStep.value = "Clearing rules"
+                _rulesProgress.value = 50
+                val status = shrulesRepository.compile("")
+                _shrulesStatus.value = status
+                _rulesProgress.value = 100
+                _rulesMessage.value = "Rules cleared; all traffic goes through the tunnel"
+                if (status.ok) _savedRulesText.value = text
+                return
             }
-        }
-    }
 
-    
-    fun refreshRule(name: String) {
-        if (_rulesRefreshing.value || _rulesImporting.value || _rulesUpdating.value != null) return
-        _rulesUpdating.value = name
-        viewModelScope.launch {
-            try {
-                val result = ruleStore.updateRemoteRules(name)
-                _rules.value = ruleStore.getRulesList()
-                _rulesMessage.value = result.error
-                    ?: result.failures.firstOrNull()
-                    ?: "Updated \"$name\""
-            } finally {
-                _rulesUpdating.value = null
-            }
-        }
-    }
-
-    private fun updateFailuresMessage(result: RemoteUpdateResult): String? {
-        if (result.failures.isEmpty()) return null
-        val total = result.updated.size + result.failures.size
-        val shown = result.failures.take(2).joinToString("; ")
-        val extra = if (result.failures.size > 2) " (+${result.failures.size - 2} more)" else ""
-        return "Updated ${result.updated.size} of $total linked rule(s). $shown$extra"
-    }
-
-    fun setRuleEnabled(name: String, enabled: Boolean) {
-        viewModelScope.launch {
-            ruleStore.setRuleEnabled(name, enabled)?.let { _rulesMessage.value = it }
-            loadRules()
-        }
-    }
-
-    fun deleteRule(name: String) {
-        viewModelScope.launch {
-            ruleStore.deleteRule(name)?.let { _rulesMessage.value = it }
-            loadRules()
-        }
-    }
-
-    fun importRuleFile(uri: Uri, displayName: String?) {
-        if (_rulesImporting.value) return
-        _rulesImporting.value = true
-        viewModelScope.launch {
-            try {
-                val result = ruleStore.importRuleFile(uri, displayName)
-                loadRules()
-                _rulesMessage.value = result.error
-                    ?: result.fileName?.let { "Imported $it" }
-                    ?: "Rule file imported"
-            } finally {
-                _rulesImporting.value = false
-            }
-        }
-    }
-
-    fun importRuleFromUrl(url: String, name: String?) {
-        if (_rulesImporting.value || _rulesRefreshing.value) return
-        _rulesImporting.value = true
-        viewModelScope.launch {
-            try {
-                val result = ruleStore.importRuleFromUrl(url, name)
-                loadRules()
-                _rulesMessage.value = result.error
-                    ?: result.fileName?.let { fileName ->
-                        val host = result.sourceUrl?.let { ruleSourceHost(it) }
-                        if (host != null) "Imported $fileName from $host" else "Imported $fileName"
+            val needed = ShrulesCompiler.catalogKinds(text)
+            val jobs = listOf(CatalogKind.GEOSITE, CatalogKind.GEOIP)
+                .filter { it in needed }
+                .mapNotNull { kind ->
+                    val url = if (kind == CatalogKind.GEOSITE) {
+                        geositeCatalogUrl.value
+                    } else {
+                        geoipCatalogUrl.value
                     }
-                    ?: "Rule imported from link"
-            } finally {
-                _rulesImporting.value = false
+                    if (url.isBlank()) null else kind to url
+                }
+
+            val errors = mutableListOf<String>()
+            jobs.forEachIndexed { index, job ->
+                val kind = job.first
+                val url = job.second
+                if (!forceDownload && shrulesRepository.hasCatalog(kind)) return@forEachIndexed
+                val verb = if (forceDownload) "Updating" else "Downloading"
+                _rulesStep.value = "$verb ${kind.name.lowercase(Locale.ROOT)}"
+                val start = 5 + index * 80 / jobs.size
+                val end = 5 + (index + 1) * 80 / jobs.size
+                _rulesProgress.value = start
+                val result = shrulesRepository.downloadCatalog(url, kind) { read, total ->
+                    _rulesProgress.value = mapProgress(read, total, start, end)
+                }
+                result.error?.let { errors += "${kind.label}: $it" }
             }
+
+            _rulesStep.value = "Compiling"
+            _rulesProgress.value = 90
+            val status = shrulesRepository.compile(text)
+            _shrulesStatus.value = status
+            _rulesProgress.value = 100
+            _rulesMessage.value = if (errors.isNotEmpty()) {
+                errors.joinToString("; ")
+            } else {
+                compileStatusMessage(status)
+            }
+            if (errors.isEmpty() && status.ok) {
+                
+                
+                shrulesRepository.activate(true)
+                _savedRulesText.value = text
+            }
+        } finally {
+            delay(400)
+            _rulesStep.value = null
+            _rulesProgress.value = null
+            _shrulesBusy.value = false
         }
     }
 
-    fun loadAppRules() {
-        viewModelScope.launch { loadAppRulesNow() }
+    fun setCatalogUrls(geositeUrl: String, geoipUrl: String) {
+        viewModelScope.launch {
+            settingsStore.setGeositeCatalogUrl(geositeUrl)
+            settingsStore.setGeoipCatalogUrl(geoipUrl)
+        }
     }
 
-    private suspend fun loadAppRulesNow() {
-        _appRules.value = appRuleStore.getAppRules()
+    fun setCatalogInterval(hours: Int) {
+        viewModelScope.launch { settingsStore.setCatalogUpdateIntervalHours(hours) }
+    }
+
+    private fun compileStatusMessage(status: ShrulesCompileStatus): String = when {
+        status.ok -> when {
+            status.rules == 0 -> "No rules; all traffic goes through the tunnel"
+            else -> {
+                val count = if (status.rules == 1) "1 rule" else "${status.rules} rules"
+                val size = if (status.bytes > 0L) " (${formatBytes(status.bytes)})" else ""
+                "Compiled $count$size"
+            }
+        }
+        status.needsDat -> status.error ?: "Catalog data is required for these rules"
+        else -> status.error ?: "Rule compilation failed"
+    }
+
+    private fun mapProgress(read: Long, total: Long, start: Int, end: Int): Int {
+        if (total <= 0L) return start
+        val span = (end - start).coerceAtLeast(0)
+        val value = start + (span * read / total).toInt()
+        return value.coerceIn(start, end)
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format(Locale.ROOT, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        return String.format(Locale.ROOT, "%.1f MB", mb)
+    }
+
+    fun loadAppSelection() {
+        viewModelScope.launch { loadAppSelectionNow() }
+    }
+
+    private suspend fun loadAppSelectionNow() {
+        _selectedBypass.value = appRuleStore.bypassPackages()
+        _selectedBlocked.value = appRuleStore.blockedPackages()
     }
 
     
@@ -288,126 +378,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .toList()
     }
 
-    fun importAppRuleFile(uri: Uri) {
-        if (_appRulesImporting.value) return
-        _appRulesImporting.value = true
-        viewModelScope.launch {
-            try {
-                val result = appRuleStore.importFromFile(uri)
-                loadAppRulesNow()
-                _rulesMessage.value = result.error ?: appRuleSuccessMessage(
-                    result.ruleName?.let {
-                        "Imported \"$it\" (${appCount(result.packageCount)})"
-                    } ?: "App rule imported"
-                )
-            } finally {
-                _appRulesImporting.value = false
-            }
-        }
+    fun saveSelection(bypass: Set<String>, blocked: Set<String>) {
+        _selectedBypass.value = bypass
+        _selectedBlocked.value = blocked
+        viewModelScope.launch { appRuleStore.saveSelection(bypass, blocked) }
     }
-
-    fun importAppRuleFromUrl(url: String, name: String?) {
-        if (_appRulesImporting.value || _appRulesRefreshing.value) return
-        _appRulesImporting.value = true
-        viewModelScope.launch {
-            try {
-                val result = appRuleStore.importFromUrl(url, name)
-                loadAppRulesNow()
-                _rulesMessage.value = result.error ?: appRuleSuccessMessage(
-                    result.ruleName?.let { ruleName ->
-                        val host = result.sourceUrl?.let { ruleSourceHost(it) }
-                        if (host != null) {
-                            "Imported \"$ruleName\" from $host (${appCount(result.packageCount)})"
-                        } else {
-                            "Imported \"$ruleName\" (${appCount(result.packageCount)})"
-                        }
-                    } ?: "App rule imported from link"
-                )
-            } finally {
-                _appRulesImporting.value = false
-            }
-        }
-    }
-
-    fun refreshAppRules(ruleName: String? = null) {
-        if (_appRulesRefreshing.value || _appRulesImporting.value) return
-        if (ruleName != null && _appRulesUpdating.value != null) return
-        if (ruleName != null) {
-            _appRulesUpdating.value = ruleName
-        } else {
-            _appRulesRefreshing.value = true
-        }
-        viewModelScope.launch {
-            try {
-                val result = appRuleStore.refreshRemoteRules(ruleName)
-                loadAppRulesNow()
-                val failed = result.error != null || result.failures.isNotEmpty()
-                val base = result.error
-                    ?: updateFailuresMessage(result)
-                    ?: if (result.updated.isNotEmpty()) {
-                        "Updated ${result.updated.size} app rule(s)"
-                    } else {
-                        "No linked app rules to update"
-                    }
-                _rulesMessage.value = if (failed) base else appRuleSuccessMessage(base)
-            } finally {
-                _appRulesUpdating.value = null
-                _appRulesRefreshing.value = false
-            }
-        }
-    }
-
-    fun setAppRuleEnabled(name: String, enabled: Boolean) {
-        viewModelScope.launch {
-            val error = appRuleStore.setRuleEnabled(name, enabled)
-            loadAppRulesNow()
-            _rulesMessage.value = error ?: appRuleSuccessMessage(
-                if (enabled) "\"$name\" enabled" else "\"$name\" disabled"
-            )
-        }
-    }
-
-    fun deleteAppRule(name: String) {
-        viewModelScope.launch {
-            val error = appRuleStore.deleteRule(name)
-            loadAppRulesNow()
-            _rulesMessage.value = error ?: appRuleSuccessMessage("Deleted \"$name\"")
-        }
-    }
-
-    fun saveCustomSelectedApps(packages: Set<String>) {
-        viewModelScope.launch {
-            val result = appRuleStore.saveCustomSelectedPackages(packages, enabled = null)
-            loadAppRulesNow()
-            _rulesMessage.value = result.error ?: appRuleSuccessMessage(
-                if (packages.isEmpty()) {
-                    "No apps selected for bypass"
-                } else {
-                    "Selected ${appCount(packages.size)} for bypass"
-                }
-            )
-        }
-    }
-
-    fun setCustomSelectedAppsEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            val error = appRuleStore.setRuleEnabled(CUSTOM_APP_RULE_NAME, enabled)
-            loadAppRulesNow()
-            _rulesMessage.value = error ?: appRuleSuccessMessage(
-                if (enabled) "Selected apps enabled" else "Selected apps disabled"
-            )
-        }
-    }
-
-    private fun appRuleSuccessMessage(message: String): String =
-        if (vpnState.value is VpnState.Connected) {
-            "$message. Reconnect the VPN to apply the change"
-        } else {
-            message
-        }
-
-    private fun appCount(count: Int): String =
-        if (count == 1) "1 app" else "$count apps"
 
     fun clearRulesMessage() {
         _rulesMessage.value = null
@@ -431,6 +406,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    private val multipipePolling = flow {
+        while (currentCoroutineContext().isActive) {
+            val connected = VpnBridge.state.value is VpnState.Connected
+            val raw = if (connected) {
+                runCatching { Mobile.getMultipipeStatus() }.getOrNull()
+            } else {
+                null
+            }
+            emit(MultipipeStatus.fromJson(raw))
+            delay(MULTIPIPE_POLL_MS)
+        }
+    }.flowOn(Dispatchers.IO)
+
+    val multipipeStatus: StateFlow<MultipipeStatus?> = multipipePolling.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(2_000L),
+        null
+    )
 
     fun selectConfig(config: VpnConfig) {
         _selectedConfig.value = config

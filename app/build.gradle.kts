@@ -1,6 +1,4 @@
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URI
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -9,124 +7,130 @@ plugins {
 }
 
 // =========================================================================
-// shampoore AAR: auto-download from GitHub Releases
+// shampoore AAR: сборка из исходников Go-сабмодуля core/
 //
-// Pin a version in gradle.properties:
-//   shampoore.version=latest     (default)
-//   shampoore.version=1.0        (tag v1.0)
+// Как это работает:
+//   - Если существует app/libs/shampoore.aar — используется он без сборки.
+//   - Иначе Gradle собирает app/build/shampoore-aar/shampoore.aar из core/
+//     и пересобирает его только при изменении файлов в core/.
+//   - Чтобы обновить core/ до свежего коммита с GitHub, выполните в терминале:
+//       git submodule update --remote core
 //
-// Local AAR rules:
-//   - If app/libs/shampoore.aar exists, it is used as-is.
-//   - If it does not exist, it is downloaded from GitHub Releases.
-//   - To force a fresh download even when a local copy exists:
-//       ./gradlew downloadShampooreAar --rerun-tasks
-//     or add -Pshampoore.forceDownload=true
+// Флаги:
+//   -Pshampoore.target=android     - целевые ABI (по умолчанию android/arm64;
+//                                    для F-Droid передаётся android)
 // =========================================================================
 
-val shampooreVersion: String =
-    (project.findProperty("shampoore.version") as String?)?.trim().takeUnless { it.isNullOrEmpty() }
-        ?: "latest"
+val shampooreTarget: String =
+    (project.findProperty("shampoore.target") as String?)?.trim().takeUnless { it.isNullOrEmpty() }
+        ?: "android/arm64"
 
-val forceShampooreDownload: Boolean =
-    (project.findProperty("shampoore.forceDownload") as String?)?.toBoolean() ?: false
+val overrideAar: File = file("libs/shampoore.aar")
+val useOverrideAar: Boolean = overrideAar.exists()
 
-val shampooreAarDir: File = file("libs")
-val shampooreAar: File = File(shampooreAarDir, "shampoore.aar")
-val shampooreAarVersionFile: File = File(shampooreAarDir, "shampoore.aar.version")
-val shampooreAarTmp: File = File(shampooreAarDir, "shampoore.aar.tmp")
+val shampooreCoreDir: File = rootProject.file("core")
+val shampooreBuildDir: File = layout.buildDirectory.dir("shampoore-aar").get().asFile
+val builtAar: File = File(shampooreBuildDir, "shampoore.aar")
+val activeShampooreAar: File = if (useOverrideAar) overrideAar else builtAar
 
-val shampooreAarUrl: String =
-    if (shampooreVersion == "latest") {
-        "https://github.com/Esteviredzu/shampoore/releases/latest/download/shampoore.aar"
-    } else {
-        "https://github.com/Esteviredzu/shampoore/releases/download/v$shampooreVersion/shampoore.aar"
+fun findInstalledNdk(): File? {
+    val envNdk = System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotEmpty() }?.let { File(it) }
+    if (envNdk != null && envNdk.exists()) return envNdk
+
+    val localProps = Properties()
+    val localPropsFile = rootProject.file("local.properties")
+    if (localPropsFile.exists()) {
+        localPropsFile.inputStream().use { localProps.load(it) }
     }
+    val sdkPath = localProps.getProperty("sdk.dir")
+        ?: System.getenv("ANDROID_HOME")
+        ?: System.getenv("ANDROID_SDK_ROOT")
+        ?: "${System.getProperty("user.home")}/Android/Sdk"
 
-fun httpDownload(url: String, dest: File) {
-    val conn = URI(url).toURL().openConnection() as HttpURLConnection
-    conn.instanceFollowRedirects = true
-    conn.connectTimeout = 30_000
-    conn.readTimeout = 120_000
-    conn.setRequestProperty("User-Agent", "shampoore-gradle")
-    try {
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            throw IOException("HTTP $code from $url")
-        }
-        val total = conn.contentLengthLong
-        if (total > 0) logger.lifecycle("shampoore.aar: ${total / 1024} KiB to download")
-        conn.inputStream.use { input ->
-            dest.outputStream().use { output -> input.copyTo(output) }
-        }
-    } finally {
-        conn.disconnect()
-    }
+    val ndkRoot = File(sdkPath, "ndk")
+    return ndkRoot.listFiles()
+        ?.filter { it.isDirectory && File(it, "source.properties").exists() }
+        ?.maxByOrNull { it.name }
 }
 
-val downloadShampooreAar: TaskProvider<Task> = tasks.register("downloadShampooreAar") {
-    description = "Downloads shampoore.aar from GitHub Releases"
+fun goBinDirs(): List<String> {
+    val homeDir = System.getProperty("user.home")
+    val goPath = System.getenv("GOPATH") ?: "$homeDir/go"
+    val pathDirs = (System.getenv("PATH") ?: "").split(File.pathSeparator)
+    return (listOf("$goPath/bin", "/usr/local/go/bin", "$homeDir/.local/bin") + pathDirs)
+        .filter { it.isNotEmpty() && File(it).exists() }
+        .distinct()
+}
+
+fun findGomobile(): String {
+    for (dir in goBinDirs()) {
+        val candidate = File(dir, "gomobile")
+        if (candidate.exists() && candidate.canExecute()) {
+            return candidate.absolutePath
+        }
+    }
+    throw GradleException(
+        "gomobile binary not found. Searched in: ${goBinDirs().joinToString()}\n" +
+                "Install it with: go install golang.org/x/mobile/cmd/gomobile@latest && ~/go/bin/gomobile init"
+    )
+}
+
+fun goEnvMap(): Map<String, String> {
+    val env = mutableMapOf<String, String>()
+    env["PATH"] = goBinDirs().joinToString(File.pathSeparator)
+    findInstalledNdk()?.let { env["ANDROID_NDK_HOME"] = it.absolutePath }
+    return env
+}
+
+fun buildAarNow() {
+    if (!shampooreCoreDir.exists() || (shampooreCoreDir.list()?.isEmpty() != false)) {
+        throw GradleException(
+            "Go core sources not found at ${shampooreCoreDir.absolutePath}.\n" +
+                    "Run: git submodule update --init --recursive"
+        )
+    }
+    shampooreBuildDir.mkdirs()
+    val gomobileBin = findGomobile()
+    logger.lifecycle("Building shampoore.aar ($shampooreTarget) using $gomobileBin...")
+    providers.exec {
+        workingDir = shampooreCoreDir
+        environment(goEnvMap())
+        commandLine(
+            gomobileBin, "bind",
+            "-target=$shampooreTarget",
+            "-androidapi=26",
+            "-ldflags=-s -w -checklinkname=0",
+            "-o", builtAar.absolutePath,
+            "./mobile"
+        )
+    }.result.get().assertNormalExitValue()
+}
+
+if (!useOverrideAar && !builtAar.exists()) {
+    buildAarNow()
+}
+
+val buildShampooreAar: TaskProvider<Task> = tasks.register("buildShampooreAar") {
+    description = "Builds shampoore.aar from Go sources when core/ files change"
     group = "shampoore"
 
-    inputs.property("version", shampooreVersion)
-    inputs.property("forceDownload", forceShampooreDownload)
-    outputs.file(shampooreAar)
+    if (shampooreCoreDir.exists()) {
+        inputs.dir(File(shampooreCoreDir, "mobile"))
+        inputs.dir(File(shampooreCoreDir, "internal"))
+        inputs.file(File(shampooreCoreDir, "go.mod"))
+        inputs.file(File(shampooreCoreDir, "go.sum"))
+    }
+    outputs.file(builtAar)
+    onlyIf { !useOverrideAar }
 
     doLast {
-        shampooreAarDir.mkdirs()
-
-        val cachedVersion =
-            if (shampooreAarVersionFile.exists())
-                shampooreAarVersionFile.readText().trim()
-            else ""
-
-        val force = forceShampooreDownload || gradle.startParameter.isRerunTasks
-        if (shampooreAar.exists() && !force) {
-            if (shampooreVersion == "latest") {
-                logger.lifecycle(
-                    "Using cached shampoore.aar (${shampooreAar.length() / 1024} KiB). " +
-                            "Run ./gradlew downloadShampooreAar --rerun-tasks to refresh."
-                )
-                return@doLast
-            }
-            if (cachedVersion == shampooreVersion) {
-                logger.lifecycle("shampoore.aar for v$shampooreVersion already cached, skipping")
-                return@doLast
-            }
-        }
-
-        val hadLocalCopy = shampooreAar.exists()
-        try {
-            logger.lifecycle("Downloading shampoore.aar from $shampooreAarUrl")
-            if (shampooreAarTmp.exists()) shampooreAarTmp.delete()
-            httpDownload(shampooreAarUrl, shampooreAarTmp)
-            if (shampooreAar.exists()) shampooreAar.delete()
-            if (!shampooreAarTmp.renameTo(shampooreAar)) {
-                shampooreAarTmp.copyTo(shampooreAar, overwrite = true)
-                shampooreAarTmp.delete()
-            }
-            shampooreAarVersionFile.writeText(shampooreVersion)
-            logger.lifecycle("Downloaded shampoore.aar (${shampooreAar.length() / 1024} KiB)")
-        } catch (e: Exception) {
-            if (hadLocalCopy && shampooreAar.exists()) {
-                logger.warn(
-                    "Download of shampoore.aar failed (${e.message}); " +
-                            "using cached ${shampooreAar.length() / 1024} KiB copy"
-                )
-                return@doLast
-            }
-            throw GradleException(
-                "Failed to download shampoore.aar from $shampooreAarUrl: ${e.message}\n" +
-                        "Options:\n" +
-                        "  - check network access to github.com\n" +
-                        "  - set shampoore.version in gradle.properties (e.g. 1.0)\n" +
-                        "  - or drop shampoore.aar manually into app/libs/",
-                e
-            )
-        }
+        buildAarNow()
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadShampooreAar) }
+tasks.named("preBuild") {
+    dependsOn(buildShampooreAar)
+}
 // =========================================================================
 
 android {
@@ -137,8 +141,8 @@ android {
         applicationId = "dev.shampoore.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -161,13 +165,19 @@ android {
     }
     buildFeatures {
         compose = true
-        // SettingsScreen reads BuildConfig.VERSION_NAME / VERSION_CODE
         buildConfig = true
+    }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 }
 
 dependencies {
-    implementation(files(shampooreAar))
+    implementation(
+        files(activeShampooreAar) {
+            if (!useOverrideAar) builtBy(buildShampooreAar)
+        }
+    )
 
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
@@ -183,6 +193,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     implementation("androidx.datastore:datastore-preferences:1.1.2")
+
+    implementation(libs.androidx.work.runtime.ktx)
 
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 

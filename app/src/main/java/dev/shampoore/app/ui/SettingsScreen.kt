@@ -178,7 +178,7 @@ fun SettingsScreen(
             item {
                 SettingsListItem(
                     icon = Icons.Rounded.Shield,
-                    title = "GeoIP rules",
+                    title = "Traffic rules",
                     subtitle = when (activeRules) {
                         0 -> "No active rules"
                         1 -> "1 active rule"

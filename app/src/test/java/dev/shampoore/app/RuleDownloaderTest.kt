@@ -16,18 +16,19 @@ import kotlin.concurrent.thread
 class RuleDownloaderTest {
 
     @Test
-    fun followsRedirectsAndReturnsTheFinalUrl() = withServer({ path, out ->
+    fun followsRedirectsAndReturnsRawBytes() = withServer({ path, out ->
         if (path == "/start") {
-            respond(out, "302 Found", ByteArray(0), "Location: /rules.txt\r\n")
+            respond(out, "302 Found", ByteArray(0), "Location: /geoip.dat\r\n")
         } else {
-            respond(out, "200 OK", "1.2.3.0/24\n".toByteArray(), "Content-Type: text/plain\r\n")
+            respond(out, "200 OK", byteArrayOf(0x1F, 0x8B.toByte(), 0x00, 0x7F), "Content-Type: application/octet-stream\r\n")
         }
     }) { port ->
-        val result = RuleDownloader.download("http://127.0.0.1:$port/start")
+        val result = RuleDownloader.downloadBytes("http://127.0.0.1:$port/start")
 
         assertNull(result.error)
-        assertEquals("1.2.3.0/24\n", result.body)
-        assertTrue(result.finalUrl.endsWith("/rules.txt"))
+        assertEquals(4, result.bytes!!.size)
+        assertEquals(0x7F, result.bytes!![3].toInt())
+        assertTrue(result.finalUrl.endsWith("/geoip.dat"))
     }
 
     @Test
@@ -35,20 +36,29 @@ class RuleDownloaderTest {
         val body = "x".repeat(128).toByteArray()
         respond(out, "200 OK", body)
     }) { port ->
-        val result = RuleDownloader.download("http://127.0.0.1:$port/big", maxBytes = 16)
+        val result = RuleDownloader.downloadBytes("http://127.0.0.1:$port/big", maxBytes = 16)
 
         assertNotNull(result.error)
-        assertNull(result.body)
+        assertNull(result.bytes)
     }
 
     @Test
     fun reportsHttpErrors() = withServer({ _, out ->
         respond(out, "404 Not Found", ByteArray(0))
     }) { port ->
-        val result = RuleDownloader.download("http://127.0.0.1:$port/missing")
+        val result = RuleDownloader.downloadBytes("http://127.0.0.1:$port/missing")
 
         assertNotNull(result.error)
         assertTrue(result.error.orEmpty().contains("404"))
+    }
+
+    @Test
+    fun rejectsUnsupportedSchemes() {
+        val result = RuleDownloader.downloadBytes("ftp://example.com/geosite.dat")
+
+        assertNotNull(result.error)
+        assertNull(result.bytes)
+        assertTrue(result.error.orEmpty().contains("http"))
     }
 
     private fun respond(

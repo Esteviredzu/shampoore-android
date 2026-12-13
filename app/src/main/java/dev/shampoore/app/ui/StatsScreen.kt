@@ -3,7 +3,7 @@ package dev.shampoore.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -17,8 +17,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.shampoore.app.stats.MultipipeStatus
 import dev.shampoore.app.stats.StatsData
 import dev.shampoore.app.stats.SubflowStats
+import dev.shampoore.app.stats.TransportNames
 import dev.shampoore.app.stats.formatBytes
 import dev.shampoore.app.stats.formatPercent
 import dev.shampoore.app.stats.formatRate
@@ -27,6 +29,8 @@ import dev.shampoore.app.stats.formatRate
 @Composable
 fun StatsScreen(
     stats: StatsData?,
+    multipipe: MultipipeStatus? = null,
+    transportNames: TransportNames = TransportNames.EMPTY,
     onBack: () -> Unit
 ) {
     Scaffold(
@@ -57,6 +61,8 @@ fun StatsScreen(
             return@Scaffold
         }
 
+        val statsByName = stats.subflows.associateBy { it.displayName }
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -66,7 +72,27 @@ fun StatsScreen(
         ) {
             item { OverallCard(stats) }
 
-            if (stats.subflows.isNotEmpty()) {
+            val liveTransports = multipipe?.takeIf { it.isActive }?.subflows.orEmpty()
+            if (liveTransports.isNotEmpty()) {
+                item {
+                    Text(
+                        text = if (liveTransports.size > 1) "Transports" else "Transport",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 8.dp, start = 4.dp)
+                    )
+                }
+                itemsIndexed(
+                    liveTransports,
+                    key = { _, pipe -> "transport|" + pipe.name + "|" + pipe.state }
+                ) { index, pipe ->
+                    TransportCard(
+                        pipe = pipe,
+                        stats = statsByName[pipe.displayName],
+                        label = transportNames.label(pipe.name, index).ifBlank { pipe.displayName }
+                    )
+                }
+            } else if (stats.subflows.isNotEmpty()) {
                 item {
                     Text(
                         text = if (stats.subflows.size > 1) "Transports" else "Transport",
@@ -75,8 +101,16 @@ fun StatsScreen(
                         modifier = Modifier.padding(top = 8.dp, start = 4.dp)
                     )
                 }
-                items(stats.subflows, key = { it.name + "|" + it.type }) { sf ->
-                    SubflowCard(sf)
+                itemsIndexed(
+                    stats.subflows,
+                    key = { _, sf -> sf.name + "|" + sf.type }
+                ) { index, sf ->
+                    SubflowCard(
+                        sf = sf,
+                        label = transportNames
+                            .label(sf.type.ifBlank { sf.name }, index)
+                            .ifBlank { sf.displayName }
+                    )
                 }
             }
         }
@@ -215,7 +249,7 @@ private fun VerticalRule(color: Color, height: Dp) {
 }
 
 @Composable
-private fun SubflowCard(sf: SubflowStats) {
+private fun SubflowCard(sf: SubflowStats, label: String) {
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -229,7 +263,7 @@ private fun SubflowCard(sf: SubflowStats) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = sf.displayName,
+                        text = label,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -316,7 +350,7 @@ private fun EfficiencyBadge(fraction: Double) {
 }
 
 @Composable
-private fun ProgressSection(
+internal fun ProgressSection(
     label: String,
     fraction: Double,
     valueText: String,

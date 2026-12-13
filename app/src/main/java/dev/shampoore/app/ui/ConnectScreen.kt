@@ -1,7 +1,12 @@
 package dev.shampoore.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,11 +50,14 @@ fun ConnectScreen(
     onDisconnect: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAdd: () -> Unit,
-    onOpenEdit: (VpnConfig) -> Unit
+    onOpenEdit: (VpnConfig) -> Unit,
+    onOpenStats: () -> Unit
 ) {
     val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
     val configs by viewModel.configs.collectAsStateWithLifecycle()
     val selectedConfig by viewModel.selectedConfig.collectAsStateWithLifecycle()
+    val multipipe by viewModel.multipipeStatus.collectAsStateWithLifecycle()
+    val transportNames by viewModel.transportNames.collectAsStateWithLifecycle()
 
     var showConfigSheet by remember { mutableStateOf(false) }
     val configSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -96,6 +104,7 @@ fun ConnectScreen(
     val isConnecting = vpnState is VpnState.Connecting
     val isDisconnecting = vpnState is VpnState.Disconnecting
     val errorMessage = (vpnState as? VpnState.Error)?.message
+    val showPipes = isConnected && multipipe?.isActiveMulti == true
 
     val buttonEnabled = when (vpnState) {
         is VpnState.Connected -> true
@@ -266,6 +275,27 @@ fun ConnectScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
+            }
+
+
+            AnimatedVisibility(
+                visible = showPipes,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Spacer(Modifier.height(20.dp))
+                    multipipe?.let { status ->
+                        TransportChips(
+                            transports = status.subflows,
+                            names = transportNames,
+                            onOpenStats = onOpenStats
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.weight(1f))

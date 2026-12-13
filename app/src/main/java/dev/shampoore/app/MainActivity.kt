@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val stats by viewModel.stats.collectAsStateWithLifecycle()
+            val multipipe by viewModel.multipipeStatus.collectAsStateWithLifecycle()
+            val transportNames by viewModel.transportNames.collectAsStateWithLifecycle()
             val configs by viewModel.configs.collectAsStateWithLifecycle()
 
             val settingsStore = remember { SettingsStore(applicationContext) }
@@ -133,20 +135,23 @@ class MainActivity : ComponentActivity() {
                                 onOpenEdit = { cfg ->
                                     editingConfig = cfg
                                     currentScreen = AppScreen.EDITOR_EDIT
-                                }
+                                },
+                                onOpenStats = { navigateTo(AppScreen.STATS) }
                             )
 
                             AppScreen.STATS -> StatsScreen(
                                 stats = stats,
+                                multipipe = multipipe,
+                                transportNames = transportNames,
                                 onBack = { navigateBack() }
                             )
 
                             AppScreen.SETTINGS -> {
-                                val rulesList by viewModel.rules.collectAsStateWithLifecycle()
+                                val shrulesStatus by viewModel.shrulesStatus.collectAsStateWithLifecycle()
                                 SettingsScreen(
                                     themeMode = themeMode,
                                     dynamicColor = dynamicColor,
-                                    activeRules = rulesList.count { it.enabled },
+                                    activeRules = shrulesStatus?.rules ?: 0,
                                     onThemeModeChange = { mode ->
                                         scope.launch { settingsStore.setThemeMode(mode) }
                                     },
@@ -160,44 +165,39 @@ class MainActivity : ComponentActivity() {
                             }
 
                             AppScreen.RULES -> {
-                                val rulesList by viewModel.rules.collectAsStateWithLifecycle()
-                                val rulesImporting by viewModel.rulesImporting.collectAsStateWithLifecycle()
-                                val rulesRefreshing by viewModel.rulesRefreshing.collectAsStateWithLifecycle()
-                                val rulesUpdating by viewModel.rulesUpdating.collectAsStateWithLifecycle()
+                                val shrulesText by viewModel.shrulesText.collectAsStateWithLifecycle()
+                                val savedRulesText by viewModel.savedRulesText.collectAsStateWithLifecycle()
+                                val shrulesBusy by viewModel.shrulesBusy.collectAsStateWithLifecycle()
+                                val rulesProgress by viewModel.rulesProgress.collectAsStateWithLifecycle()
+                                val rulesStep by viewModel.rulesStep.collectAsStateWithLifecycle()
+                                val geositeUrl by viewModel.geositeCatalogUrl.collectAsStateWithLifecycle()
+                                val geoipUrl by viewModel.geoipCatalogUrl.collectAsStateWithLifecycle()
+                                val catalogInterval by viewModel.catalogUpdateIntervalHours.collectAsStateWithLifecycle()
                                 val rulesMessage by viewModel.rulesMessage.collectAsStateWithLifecycle()
-                                val appRules by viewModel.appRules.collectAsStateWithLifecycle()
-                                val appRulesImporting by viewModel.appRulesImporting.collectAsStateWithLifecycle()
-                                val appRulesRefreshing by viewModel.appRulesRefreshing.collectAsStateWithLifecycle()
-                                val appRulesUpdating by viewModel.appRulesUpdating.collectAsStateWithLifecycle()
                                 val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
                                 val installedAppsLoading by viewModel.installedAppsLoading.collectAsStateWithLifecycle()
+                                val selectedBypass by viewModel.selectedBypass.collectAsStateWithLifecycle()
+                                val selectedBlocked by viewModel.selectedBlocked.collectAsStateWithLifecycle()
                                 RulesScreen(
-                                    rules = rulesList,
-                                    importing = rulesImporting,
-                                    refreshing = rulesRefreshing,
-                                    updatingRule = rulesUpdating,
-                                    message = rulesMessage,
-                                    appRules = appRules,
-                                    appRulesImporting = appRulesImporting,
-                                    appRulesRefreshing = appRulesRefreshing,
-                                    appRulesUpdating = appRulesUpdating,
+                                    rulesText = shrulesText,
+                                    savedRulesText = savedRulesText,
+                                    rulesBusy = shrulesBusy,
+                                    progress = rulesProgress,
+                                    step = rulesStep,
+                                    geositeUrl = geositeUrl,
+                                    geoipUrl = geoipUrl,
+                                    catalogIntervalHours = catalogInterval,
                                     installedApps = installedApps,
                                     installedAppsLoading = installedAppsLoading,
+                                    selectedBypass = selectedBypass,
+                                    selectedBlocked = selectedBlocked,
+                                    message = rulesMessage,
                                     onBack = { navigateBack() },
-                                    onToggleRule = { name, enabled -> viewModel.setRuleEnabled(name, enabled) },
-                                    onDeleteRule = { name -> viewModel.deleteRule(name) },
-                                    onImportFile = { uri, name -> viewModel.importRuleFile(uri, name) },
-                                    onImportUrl = { url, name -> viewModel.importRuleFromUrl(url, name) },
-                                    onRefreshRule = { name -> viewModel.refreshRule(name) },
-                                    onRefresh = { viewModel.refreshRules() },
-                                    onToggleAppRule = { name, enabled -> viewModel.setAppRuleEnabled(name, enabled) },
-                                    onDeleteAppRule = { name -> viewModel.deleteAppRule(name) },
-                                    onImportAppFile = { uri -> viewModel.importAppRuleFile(uri) },
-                                    onImportAppUrl = { url, name -> viewModel.importAppRuleFromUrl(url, name) },
-                                    onRefreshAppRule = { name -> viewModel.refreshAppRules(name) },
-                                    onRefreshAppRules = { viewModel.refreshAppRules() },
-                                    onSaveSelectedApps = { packages -> viewModel.saveCustomSelectedApps(packages) },
-                                    onSetSelectedAppsEnabled = { enabled -> viewModel.setCustomSelectedAppsEnabled(enabled) },
+                                    onSave = { text -> viewModel.saveAndCompile(text) },
+                                    onRefreshCatalogs = { viewModel.refreshCatalogData() },
+                                    onSetCatalogUrls = { site, ip -> viewModel.setCatalogUrls(site, ip) },
+                                    onSetCatalogInterval = { hours -> viewModel.setCatalogInterval(hours) },
+                                    onSaveSelectedApps = { bypass, blocked -> viewModel.saveSelection(bypass, blocked) },
                                     onLoadInstalledApps = { viewModel.loadInstalledApps() },
                                     onMessageShown = { viewModel.clearRulesMessage() }
                                 )
