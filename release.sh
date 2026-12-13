@@ -51,20 +51,32 @@ Release management (requires gh CLI):
   --delete-all      Delete ALL releases and their tags
   -y, --yes         Skip confirmation prompt (only for --delete-all)
   -h, --help        Show this help
-
-Examples:
-  $0 1.2                          # commit changes, bump version -> v1.2.0 + signed APK
-  $0 --beta 1.2                   # -> v1.2.0-beta.<next> (GitHub prerelease)
-  $0 --stable 1.2                 # -> v1.2.0
-  $0 --update-core 1.2            # pull latest core submodule & release v1.2.0
-  $0 --no-publish                 # build universal APK into dist/ only
-  $0 --list
-  $0 --delete v1.2.0-beta.1
 EOF
 }
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
+
+setup_java() {
+    if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+        return
+    fi
+    local candidates=(
+        "/opt/android-studio/jbr"
+        "/usr/share/android-studio/jbr"
+        "$HOME/.local/share/JetBrains/Toolbox/apps/android-studio/jbr"
+        "/usr/lib/jvm/java-21-openjdk"
+        "/usr/lib/jvm/java-17-openjdk"
+    )
+    for dir in "${candidates[@]}"; do
+        if [ -x "$dir/bin/java" ]; then
+            export JAVA_HOME="$dir"
+            export PATH="$JAVA_HOME/bin:$PATH"
+            log "using Java from $JAVA_HOME"
+            return
+        fi
+    done
+}
 
 normalize_core() {
     local raw="${1#[vV]}" core part
@@ -237,12 +249,11 @@ if [ "$DO_DELETE_ALL" -eq 1 ]; then
 fi
 
 print_banner
+setup_java
 
-# Ensure dist/ is ignored before auto-staging
 touch .gitignore
 grep -qxF 'dist/' .gitignore || echo 'dist/' >> .gitignore
 
-# Resolve version
 IS_PRERELEASE=0
 if [ -n "$VERSION_ARG" ]; then
     NORM="$(normalize_version "$VERSION_ARG")" || die "invalid version: $VERSION_ARG"
@@ -291,20 +302,14 @@ if [ "$NO_PUBLISH" -eq 0 ]; then
         die "tag $TAG already exists locally (delete it with: $0 --delete $TAG)"
     fi
 
-    # Bump versionCode and versionName in app/build.gradle.kts
     CUR_CODE="$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | grep -oE '[0-9]+')"
     NEW_CODE=$((CUR_CODE + 1))
     log "bumping app/build.gradle.kts: versionCode $CUR_CODE -> $NEW_CODE, versionName -> \"$VERSION\""
 
     sed -i -E "s/(versionCode\s*=\s*)[0-9]+/\1${NEW_CODE}/" app/build.gradle.kts
     sed -i -E "s/(versionName\s*=\s*)\"[^\"]+\"/\1\"${VERSION}\"/" app/build.gradle.kts
-
-    git add -A
-    git commit -m "Release $TAG"
-    git tag -a "$TAG" -m "Release $TAG"
 fi
 
-# Build universal APK (all ABIs via -Pshampoore.target=android)
 mkdir -p dist
 OUT_APK="dist/shampoore-${TAG}.apk"
 
@@ -323,6 +328,10 @@ cp "$BUILT_APK" "$OUT_APK"
 log "APK ready: $OUT_APK ($(du -h "$OUT_APK" | cut -f1))"
 
 if [ "$NO_PUBLISH" -eq 0 ]; then
+    git add -A
+    git commit -m "Release $TAG"
+    git tag -a "$TAG" -m "Release $TAG"
+
     log "pushing commit and tag $TAG to origin..."
     git push origin HEAD
     git push origin "$TAG"
