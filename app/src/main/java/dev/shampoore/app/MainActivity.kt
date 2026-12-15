@@ -25,10 +25,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.shampoore.app.data.AddConfigInput
 import dev.shampoore.app.data.AddConfigInputClassifier
 import dev.shampoore.app.data.SettingsStore
-import dev.shampoore.app.data.VpnConfig
 import dev.shampoore.app.ui.AddConfigChooserScreen
 import dev.shampoore.app.ui.ConnectScreen
-import dev.shampoore.app.ui.ConfigEditorScreen
 import dev.shampoore.app.ui.RulesScreen
 import dev.shampoore.app.ui.SettingsScreen
 import dev.shampoore.app.ui.StatsScreen
@@ -40,7 +38,7 @@ import dev.shampoore.app.vpn.VpnState
 import kotlinx.coroutines.launch
 
 enum class AppScreen {
-    MAIN, STATS, RULES, SETTINGS, ADD_CHOOSER, EDITOR_ADD, EDITOR_EDIT
+    MAIN, STATS, RULES, SETTINGS, ADD_CHOOSER
 }
 
 class MainActivity : ComponentActivity() {
@@ -65,7 +63,6 @@ class MainActivity : ComponentActivity() {
             val stats by viewModel.stats.collectAsStateWithLifecycle()
             val multipipe by viewModel.multipipeStatus.collectAsStateWithLifecycle()
             val transportNames by viewModel.transportNames.collectAsStateWithLifecycle()
-            val configs by viewModel.configs.collectAsStateWithLifecycle()
 
             val settingsStore = remember { SettingsStore(applicationContext) }
             val scope = rememberCoroutineScope()
@@ -78,8 +75,6 @@ class MainActivity : ComponentActivity() {
 
             var currentScreen by remember { mutableStateOf(AppScreen.MAIN) }
             var backTarget by remember { mutableStateOf(AppScreen.MAIN) }
-            var editingConfig by remember { mutableStateOf<VpnConfig?>(null) }
-            var prefilledSource by remember { mutableStateOf<String?>(null) }
 
             fun navigateTo(screen: AppScreen) {
                 backTarget = currentScreen
@@ -94,11 +89,6 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = currentScreen != AppScreen.MAIN) {
                 when (currentScreen) {
                     AppScreen.ADD_CHOOSER  -> currentScreen = AppScreen.MAIN
-                    AppScreen.EDITOR_ADD   -> {
-                        prefilledSource = null
-                        currentScreen = AppScreen.ADD_CHOOSER
-                    }
-                    AppScreen.EDITOR_EDIT  -> currentScreen = AppScreen.MAIN
                     else                   -> navigateBack()
                 }
             }
@@ -129,12 +119,7 @@ class MainActivity : ComponentActivity() {
                                 onDisconnect = ::stopVpn,
                                 onOpenSettings = { navigateTo(AppScreen.SETTINGS) },
                                 onOpenAdd = {
-                                    prefilledSource = null
                                     currentScreen = AppScreen.ADD_CHOOSER
-                                },
-                                onOpenEdit = { cfg ->
-                                    editingConfig = cfg
-                                    currentScreen = AppScreen.EDITOR_EDIT
                                 },
                                 onOpenStats = { navigateTo(AppScreen.STATS) }
                             )
@@ -215,53 +200,10 @@ class MainActivity : ComponentActivity() {
                                             viewModel.importOfflineBundle(input.raw)
                                             currentScreen = AppScreen.MAIN
                                         }
-                                        is AddConfigInput.SingleConfig -> {
-                                            viewModel.addConfig(input.source)
-                                            currentScreen = AppScreen.MAIN
-                                        }
                                         is AddConfigInput.Invalid -> Unit
                                     }
-                                },
-                                onManual = {
-                                    prefilledSource = null
-                                    currentScreen = AppScreen.EDITOR_ADD
                                 }
                             )
-
-                            AppScreen.EDITOR_ADD -> ConfigEditorScreen(
-                                isEdit = false,
-                                initialSource = prefilledSource,
-                                onBack = {
-                                    prefilledSource = null
-                                    currentScreen = AppScreen.ADD_CHOOSER
-                                },
-                                onSave = { source ->
-                                    viewModel.addConfig(source)
-                                    prefilledSource = null
-                                    currentScreen = AppScreen.MAIN
-                                }
-                            )
-
-                            AppScreen.EDITOR_EDIT -> {
-                                val cfg = editingConfig
-                                if (cfg != null) {
-                                    ConfigEditorScreen(
-                                        isEdit = true,
-                                        initialSource = cfg.source,
-                                        onBack = { currentScreen = AppScreen.MAIN },
-                                        onSave = { source ->
-                                            viewModel.updateConfig(cfg, source)
-                                            currentScreen = AppScreen.MAIN
-                                        },
-                                        onDelete = {
-                                            viewModel.deleteConfig(cfg)
-                                            currentScreen = AppScreen.MAIN
-                                        }
-                                    )
-                                } else {
-                                    currentScreen = AppScreen.MAIN
-                                }
-                            }
                         }
                     }
                 }

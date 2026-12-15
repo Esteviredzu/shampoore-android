@@ -31,7 +31,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -50,9 +49,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = SettingsStore(application)
     private val appRuleStore = AppRuleStore(application)
     private val subscriptionRepository = SubscriptionRepository(application)
-
-    val configs: StateFlow<List<VpnConfig>> = configStore.configs
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val subscriptions: StateFlow<List<SubscriptionRecord>> = subscriptionRepository.subscriptions
     val subscriptionRefreshing: StateFlow<Set<String>> = subscriptionRepository.refreshing
@@ -137,11 +133,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
+            configStore.clearLegacyLocalConfigs()
             subscriptionRepository.reload()
             restoreSelectedConfig()
-        }
-        viewModelScope.launch {
-            configStore.configs.collect { validateSelection() }
         }
         viewModelScope.launch {
             subscriptionRepository.subscriptions.collect { validateSelection() }
@@ -170,9 +164,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun allConfigs(): List<VpnConfig> =
-        configStore.configs.first() +
-            subscriptionRepository.subscriptions.value.flatMap { it.toVpnConfigs() }
+    private fun allConfigs(): List<VpnConfig> =
+        subscriptionRepository.subscriptions.value.flatMap { it.toVpnConfigs() }
 
     fun loadShrules() {
         viewModelScope.launch {
@@ -429,32 +422,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectConfig(config: VpnConfig) {
         _selectedConfig.value = config
         viewModelScope.launch { configStore.setSelectedSource(config.source) }
-    }
-
-    fun addConfig(source: String) {
-        viewModelScope.launch {
-            val cfg = configStore.addConfigFromSource(source)
-            _selectedConfig.value = cfg
-            _subscriptionMessage.value = "Added \"${cfg.name}\""
-        }
-    }
-
-    fun deleteConfig(config: VpnConfig) {
-        viewModelScope.launch {
-            configStore.deleteConfig(config.source)
-            if (_selectedConfig.value?.source == config.source) {
-                _selectedConfig.value = null
-            }
-        }
-    }
-
-    fun updateConfig(oldConfig: VpnConfig, newSource: String) {
-        viewModelScope.launch {
-            val cfg = configStore.updateConfig(oldConfig.source, newSource)
-            if (_selectedConfig.value?.source == oldConfig.source) {
-                _selectedConfig.value = cfg
-            }
-        }
     }
 
     fun addSubscription(url: String) {

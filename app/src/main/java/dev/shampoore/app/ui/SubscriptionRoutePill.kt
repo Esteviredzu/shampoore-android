@@ -35,9 +35,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.shampoore.app.data.VpnConfig
+import dev.shampoore.app.data.routeNameFromLink
 import dev.shampoore.app.data.routeTransportLabel
 import kotlin.math.roundToInt
 
+
+
+
+
+
+
+
+
+
+
+internal fun routeListTitle(config: VpnConfig): String {
+    routeNameFromLink(config.source)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    return config.name.trim().ifEmpty { "Route" }
+}
 
 @Composable
 fun SubscriptionRoutePill(
@@ -94,7 +109,7 @@ fun SubscriptionRoutePill(
                 )
             }
             Text(
-                text = config.name,
+                text = routeListTitle(config),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 modifier = Modifier.weight(1f),

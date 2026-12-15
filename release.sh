@@ -251,9 +251,6 @@ fi
 print_banner
 setup_java
 
-touch .gitignore
-grep -qxF 'dist/' .gitignore || echo 'dist/' >> .gitignore
-
 IS_PRERELEASE=0
 if [ -n "$VERSION_ARG" ]; then
     NORM="$(normalize_version "$VERSION_ARG")" || die "invalid version: $VERSION_ARG"
@@ -339,12 +336,9 @@ done
 [ ${#OUT_APKS[@]} -gt 0 ] || die "no APKs found in $APK_DIR"
 
 if [ "$NO_PUBLISH" -eq 0 ]; then
-    git add -A
-    git commit -m "Release $TAG"
     git tag -a "$TAG" -m "Release $TAG"
 
-    log "pushing commit and tag $TAG to origin..."
-    git push origin HEAD
+    log "pushing tag $TAG to origin..."
     git push origin "$TAG"
 
     log "creating GitHub release $TAG..."

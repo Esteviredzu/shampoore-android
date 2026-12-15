@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -39,8 +38,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun AddConfigChooserScreen(
     onBack: () -> Unit,
-    onImportInput: (String) -> Unit,
-    onManual: () -> Unit
+    onImportInput: (String) -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -64,7 +62,7 @@ fun AddConfigChooserScreen(
     val scanOptions = remember {
         ScanOptions().apply {
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("Scan a subscription link, JSON bundle or shampoore code")
+            setPrompt("Scan a subscription link or a JSON bundle")
             setBeepEnabled(false)
             setOrientationLocked(true)
             setBarcodeImageEnabled(false)
@@ -124,7 +122,7 @@ fun AddConfigChooserScreen(
             Spacer(Modifier.height(8.dp))
             Text("What are you adding?", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "Scan or paste a subscription link, a JSON bundle or a single shampoore config.",
+                "Scan or paste a subscription link or a JSON bundle.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -146,22 +144,16 @@ fun AddConfigChooserScreen(
 
             AddOptionCard(
                 icon = Icons.Filled.QrCodeScanner,
-                title = "Scan QR",
-                subtitle = "Subscription link, JSON bundle or single shampoore config",
+                title = "Scan QR code",
+                subtitle = "Scan a subscription link or a JSON bundle",
                 accent = true,
                 onClick = { launchScanner() }
             )
             AddOptionCard(
                 icon = Icons.Filled.Link,
-                title = "Paste link or JSON",
-                subtitle = "URL, JSON bundle, shampoore:// link or a JSON config",
+                title = "Paste (URL or JSON bundle)",
+                subtitle = "A subscription URL, a JSON bundle or shampoore:// links",
                 onClick = { showImportSheet = true }
-            )
-            AddOptionCard(
-                icon = Icons.Filled.Edit,
-                title = "Manual config",
-                subtitle = "Fill transport fields step by step",
-                onClick = onManual
             )
             Spacer(Modifier.height(24.dp))
         }
@@ -187,10 +179,11 @@ fun AddConfigChooserScreen(
                     .padding(horizontal = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text("Paste link or JSON", style = MaterialTheme.typography.titleLarge)
+                Text("Paste (URL or JSON bundle)", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Paste a subscription URL, a JSON bundle {\"name\":..., \"links\":[...]}, " +
-                        "a shampoore:// link or a JSON config.",
+                    "Paste a subscription URL (https://...), a JSON bundle " +
+                        "{\"name\":..., \"links\":[...]} or shampoore:// links. " +
+                        "The format is detected automatically.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

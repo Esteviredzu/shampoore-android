@@ -1,8 +1,11 @@
 package dev.shampoore.app.data
 
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.URLDecoder
+import java.util.Base64
 import java.util.Locale
+import java.util.zip.Inflater
 
 internal data class SubscriptionPayloadResult(
     val routes: List<SubscriptionRoute> = emptyList(),
@@ -112,14 +115,16 @@ internal fun routeTransportLabel(source: String): String =
 
 internal fun routeNameFromLink(link: String): String? {
     val trimmed = link.trim()
-    if (!trimmed.startsWith(SHAMPOORE_LINK_PREFIX)) return null
-    val fragment = trimmed.substringAfter('#', "")
-    if (fragment.isNotEmpty()) {
-        decodeFragment(fragment).takeIf { it.isNotEmpty() }?.let { return it }
+    if (trimmed.startsWith(SHAMPOORE_LINK_PREFIX)) {
+        val fragment = trimmed.substringAfter('#', "")
+        if (fragment.isNotEmpty()) {
+            decodeFragment(fragment).takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        val params = parseQueryParams(trimmed.substringAfter('?', "").substringBefore('#'))
+        params["name"]?.takeIf { it.isNotEmpty() }?.let { return it }
+        params["type"]?.takeIf { it.isNotEmpty() }?.let { return it }
     }
-    val params = parseQueryParams(trimmed.substringAfter('?', "").substringBefore('#'))
-    params["name"]?.takeIf { it.isNotEmpty() }?.let { return it }
-    params["type"]?.takeIf { it.isNotEmpty() }?.let { return it }
+    decodePackedSourceJson(trimmed)?.let { json -> payloadRouteName(json)?.let { return it } }
     return runCatching { URI(trimmed).host }.getOrNull()?.takeIf { it.isNotEmpty() }
 }
 
@@ -145,6 +150,9 @@ private fun transportTypeFromSource(source: String): String? {
     if (trimmed.startsWith(SHAMPOORE_LINK_PREFIX)) {
         val params = parseQueryParams(trimmed.substringAfter('?', "").substringBefore('#'))
         params["type"]?.takeIf { it.isNotBlank() }?.let { return it }
+        
+        
+        decodePackedSourceJson(trimmed)?.let { json -> return packedTransportType(json) }
         return runCatching { URI(trimmed).host }.getOrNull()?.takeIf { it.isNotBlank() }
     }
     return null
@@ -186,3 +194,74 @@ private fun decodeFragment(raw: String): String =
 
 private fun decodeUrlComponent(raw: String): String =
     runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+
+
+
+
+
+
+
+
+internal fun decodePackedSourceJson(source: String): String? {
+    val trimmed = source.trim()
+    val afterScheme = if (trimmed.startsWith(SHAMPOORE_LINK_PREFIX)) {
+        trimmed.substring(SHAMPOORE_LINK_PREFIX.length)
+    } else {
+        trimmed
+    }
+    val host = afterScheme
+        .substringBefore('#')
+        .substringBefore('?')
+        .substringBefore('/')
+        .trim()
+    if (host.length < 8 || !host.all { it.isLetterOrDigit() || it == '-' || it == '_' }) {
+        return null
+    }
+    val padded = host + "=".repeat((4 - host.length % 4) % 4)
+    val raw = runCatching { Base64.getUrlDecoder().decode(padded) }.getOrNull() ?: return null
+    val text = inflateZlib(raw)?.toString(Charsets.UTF_8)?.trim() ?: return null
+    return text.takeIf { it.startsWith('[') || it.startsWith('{') }
+}
+
+private fun inflateZlib(data: ByteArray): ByteArray? {
+    val inflater = Inflater()
+    try {
+        inflater.setInput(data)
+        val out = ByteArrayOutputStream(data.size * 4)
+        val buffer = ByteArray(8192)
+        while (!inflater.finished()) {
+            val produced = inflater.inflate(buffer)
+            if (produced > 0) {
+                out.write(buffer, 0, produced)
+            } else if (inflater.needsInput() || inflater.needsDictionary()) {
+                break
+            }
+        }
+        return out.toByteArray().takeIf { it.isNotEmpty() }
+    } catch (_: Exception) {
+        return null
+    } finally {
+        inflater.end()
+    }
+}
+
+private fun firstPayloadObject(json: String): JsonValue.Obj? {
+    val value = runCatching { parseJson(json) }.getOrNull() ?: return null
+    return when (value) {
+        is JsonValue.Arr -> value.values.firstOrNull() as? JsonValue.Obj
+        is JsonValue.Obj -> value
+        else -> null
+    }
+}
+
+private fun payloadRouteName(json: String): String? =
+    firstPayloadObject(json)?.string("name")?.trim()?.takeIf { it.isNotEmpty() }
+
+private fun packedTransportType(json: String): String? {
+    val obj = firstPayloadObject(json) ?: return null
+    obj.string("type")?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    val transports = obj.obj("transport")?.array("transports") ?: return null
+    return transports.values.firstNotNullOfOrNull { node ->
+        (node as? JsonValue.Obj)?.string("type")?.trim()?.takeIf { it.isNotEmpty() }
+    }
+}

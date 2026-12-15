@@ -39,24 +39,21 @@ class AddConfigInputClassifierTest {
     }
 
     @Test
-    fun classifiesSingleShampooreLinkAsLocalConfig() {
+    fun classifiesSingleShampooreLinkAsOfflineBundle() {
         val input = AddConfigInputClassifier.classify("  shampoore://yandex?type=yandex#A  ")
 
-        assertTrue(input is AddConfigInput.SingleConfig)
+        assertTrue(input is AddConfigInput.OfflineBundle)
         assertEquals(
             "shampoore://yandex?type=yandex#A",
-            (input as AddConfigInput.SingleConfig).source
+            (input as AddConfigInput.OfflineBundle).raw
         )
     }
 
     @Test
-    fun classifiesSingleJsonConfigAsLocalConfig() {
+    fun rejectsSingleJsonConfigWithoutLinks() {
         val raw = "{\"name\":\"Route\",\"type\":\"yandex\"}"
 
-        val input = AddConfigInputClassifier.classify(raw)
-
-        assertTrue(input is AddConfigInput.SingleConfig)
-        assertEquals(raw, (input as AddConfigInput.SingleConfig).source)
+        assertTrue(AddConfigInputClassifier.classify(raw) is AddConfigInput.Invalid)
     }
 
     @Test

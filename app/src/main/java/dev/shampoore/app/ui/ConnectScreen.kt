@@ -16,8 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
@@ -36,11 +34,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.shampoore.app.data.SubscriptionRecord
 import dev.shampoore.app.data.VpnConfig
-import dev.shampoore.app.data.routeTransportLabel
 import dev.shampoore.app.data.toVpnConfigs
 import dev.shampoore.app.viewmodel.MainViewModel
 import dev.shampoore.app.vpn.VpnState
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,11 +46,9 @@ fun ConnectScreen(
     onDisconnect: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAdd: () -> Unit,
-    onOpenEdit: (VpnConfig) -> Unit,
     onOpenStats: () -> Unit
 ) {
     val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
-    val configs by viewModel.configs.collectAsStateWithLifecycle()
     val selectedConfig by viewModel.selectedConfig.collectAsStateWithLifecycle()
     val multipipe by viewModel.multipipeStatus.collectAsStateWithLifecycle()
     val transportNames by viewModel.transportNames.collectAsStateWithLifecycle()
@@ -404,32 +398,14 @@ fun ConnectScreen(
                     }
                 }
 
-                item { SectionTitle("Local configurations") }
-                if (configs.isEmpty()) {
+                if (subscriptionGroups.isEmpty()) {
                     item {
                         Text(
-                            text = "No local configurations",
+                            text = "No subscriptions yet. Tap + to add one.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 8.dp)
                         )
-                    }
-                } else {
-                    item(key = "local_configs") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            configs.forEach { config ->
-                                ConfigPill(
-                                    config = config,
-                                    selected = config.source == selectedConfig?.source &&
-                                        selectedConfig?.subscriptionId == null,
-                                    onSelect = { selectProfile(config) },
-                                    onEdit = {
-                                        showConfigSheet = false
-                                        onOpenEdit(config)
-                                    }
-                                )
-                            }
-                        }
                     }
                 }
                 item { Spacer(modifier = Modifier.height(24.dp)) }
@@ -452,7 +428,7 @@ fun ConnectScreen(
             text = {
                 Text(
                     "\"${record.subscription.name}\" and its ${record.routes.size} route(s) " +
-                        "will be removed. Local configurations are not affected."
+                        "will be removed."
                 )
             },
             confirmButton = {
@@ -483,120 +459,4 @@ private fun SectionTitle(text: String) {
         letterSpacing = 0.6.sp,
         modifier = Modifier.padding(top = 16.dp, bottom = 4.dp, start = 4.dp)
     )
-}
-
-@Composable
-fun ConfigPill(
-    config: VpnConfig,
-    selected: Boolean,
-    onSelect: () -> Unit,
-    onEdit: () -> Unit,
-) {
-    val shapeProgress by animateFloatAsState(
-        targetValue = if (selected) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
-        label = "configShape"
-    )
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        animationSpec = tween(220),
-        label = "configContainer"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
-        animationSpec = tween(220),
-        label = "configContent"
-    )
-    val subtitleColor = if (selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val badge = remember(config.source) { routeTransportLabel(config.source) }
-
-    Surface(
-        onClick = onSelect,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp),
-        shape = RoundedCornerShape(percent = (32f + 18f * shapeProgress).roundToInt()),
-        color = containerColor,
-        contentColor = contentColor,
-        tonalElevation = 0.dp
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = config.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = config.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = subtitleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (config.isEncrypted) {
-                Icon(
-                    imageVector = Icons.Rounded.Lock,
-                    contentDescription = "Encrypted",
-                    modifier = Modifier.size(14.dp),
-                    tint = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-            }
-            TransportBadge(label = badge)
-            FilledTonalIconButton(
-                onClick = onEdit,
-                modifier = Modifier.size(36.dp),
-                shape = CircleShape,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = if (selected) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    contentColor = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = "Edit",
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
-    }
 }
