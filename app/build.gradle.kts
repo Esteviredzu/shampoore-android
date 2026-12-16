@@ -6,10 +6,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// =========================================================================
-// shampoore AAR: сборка из исходников Go-сабмодуля core/
-// =========================================================================
-
 val shampooreTarget: String =
     (project.findProperty("shampoore.target") as String?)?.trim().takeUnless { it.isNullOrEmpty() }
         ?: "android/arm64"
@@ -120,7 +116,6 @@ val buildShampooreAar: TaskProvider<Task> = tasks.register("buildShampooreAar") 
 tasks.named("preBuild") {
     dependsOn(buildShampooreAar)
 }
-// =========================================================================
 
 android {
     namespace = "dev.shampoore.app"
@@ -130,7 +125,7 @@ android {
         applicationId = "dev.shampoore.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
+        versionCode = 11
         versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -167,8 +162,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            val relSign = signingConfigs.getByName("release")
-            if (relSign.storeFile != null) {
+            val relSign = signingConfigs.findByName("release")
+            if (relSign?.storeFile != null) {
                 signingConfig = relSign
             }
             proguardFiles(
