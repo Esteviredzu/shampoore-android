@@ -1,0 +1,8 @@
+Shampoore is an open-source Android VPN client for the shampoore modular proxy tunneling platform. It establishes encrypted proxy tunnels over pluggable network transports to protect traffic and bypass network restrictions.
+
+Features:
+- System-wide Android VPN mode powered by the Go core (shampoore.aar).
+- Pluggable transports and channel aggregation (flowmux and bond).
+- Support for shampoore:// configuration bundles and online subscriptions.
+- Built-in traffic routing rules (geosite, geoip, domain, IP/CIDR) with block, direct, and proxy actions.
+- Per-app split tunneling and filtering.

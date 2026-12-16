@@ -1,0 +1,4 @@
+Release v1.3.0:
+- Updated Go core submodule and transports.
+- Improved routing rules engine and per-app filtering.
+- Prepared reproducible build for F-Droid.
